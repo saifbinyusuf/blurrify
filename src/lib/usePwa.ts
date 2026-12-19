@@ -1,5 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { registerSW } from 'virtual:pwa-register';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { PwaState } from '../types/pipeline';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -7,68 +12,99 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+function subscribeOnline(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('online', onStoreChange);
+  window.addEventListener('offline', onStoreChange);
+  return () => {
+    window.removeEventListener('online', onStoreChange);
+    window.removeEventListener('offline', onStoreChange);
+  };
+}
+
+function getOnlineSnapshot(): boolean {
+  return typeof navigator !== 'undefined' ? navigator.onLine : true;
+}
+
+function subscribeStandalone(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => {};
+  }
+  const mq = window.matchMedia('(display-mode: standalone)');
+  mq.addEventListener('change', onStoreChange);
+  return () => mq.removeEventListener('change', onStoreChange);
+}
+
+function getStandaloneSnapshot(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    (typeof window.matchMedia === 'function' &&
+      window.matchMedia('(display-mode: standalone)').matches) ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}
+
 export function usePwa(): PwaState {
-  const [isOnline, setIsOnline] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  const isOnline = useSyncExternalStore(
+    subscribeOnline,
+    getOnlineSnapshot,
+    () => true,
+  );
+  const displayModeStandalone = useSyncExternalStore(
+    subscribeStandalone,
+    getStandaloneSnapshot,
+    () => false,
   );
   const [swRegistered, setSwRegistered] = useState(false);
   const [offlineReady, setOfflineReady] = useState(false);
   const [needRefresh, setNeedRefresh] = useState(false);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return (
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (navigator as Navigator & { standalone?: boolean }).standalone === true
-    );
-  });
+  const [installedViaEvent, setInstalledViaEvent] = useState(false);
 
   const updateFnRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(
     null,
   );
 
   useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-
     const onBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
       setInstallPrompt(e as BeforeInstallPromptEvent);
     };
     const onAppInstalled = () => {
-      setIsInstalled(true);
+      setInstalledViaEvent(true);
       setInstallPrompt(null);
     };
 
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     window.addEventListener('appinstalled', onAppInstalled);
 
-    try {
-      updateFnRef.current = registerSW({
-        immediate: true,
-        onRegisteredSW(_swUrl, registration) {
-          if (registration) {
+    let cancelled = false;
+    void import('virtual:pwa-register')
+      .then(({ registerSW }) => {
+        if (cancelled) return;
+        updateFnRef.current = registerSW({
+          immediate: true,
+          onRegisteredSW(_swUrl, registration) {
+            if (registration) {
+              setSwRegistered(true);
+            }
+          },
+          onOfflineReady() {
+            setOfflineReady(true);
             setSwRegistered(true);
-          }
-        },
-        onOfflineReady() {
-          setOfflineReady(true);
-          setSwRegistered(true);
-        },
-        onNeedRefresh() {
-          setNeedRefresh(true);
-        },
+          },
+          onNeedRefresh() {
+            setNeedRefresh(true);
+          },
+        });
+      })
+      .catch(() => {
+        // Service worker registration may fail in unsupported/private contexts
       });
-    } catch {
-      // Service worker registration may fail in unsupported/private contexts
-    }
 
     return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
+      cancelled = true;
       window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
       window.removeEventListener('appinstalled', onAppInstalled);
     };
@@ -90,6 +126,8 @@ export function usePwa(): PwaState {
       await updateFnRef.current(reloadPage);
     }
   }, []);
+
+  const isInstalled = displayModeStandalone || installedViaEvent;
 
   return {
     isOnline,

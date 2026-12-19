@@ -97,10 +97,14 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
+        id: '/',
         name: 'blurrify — Local AI Privacy & Modesty Blur',
         short_name: 'blurrify',
         description:
           'Free, zero-signup, 100% client-side AI video and image modesty and privacy blurring. Zero uploads, works offline.',
+        lang: 'en',
+        dir: 'ltr',
+        categories: ['utilities', 'photo', 'video', 'productivity'],
         theme_color: '#090d16',
         background_color: '#090d16',
         display: 'standalone',
@@ -126,15 +130,28 @@ export default defineConfig({
             purpose: 'maskable',
           },
         ],
+        screenshots: [
+          {
+            src: 'og-image.png',
+            sizes: '1200x630',
+            type: 'image/png',
+            form_factor: 'wide',
+            label: 'blurrify Offline AI Video & Image Blur Studio',
+          },
+        ],
       },
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,json,wasm}'],
         globIgnores: [
           '**/*.onnx',
           'ort/*.wasm',
+          'og-image.png',
           'icons/icon-192.png',
           'icons/icon-512.png',
           'icons/maskable-icon-512.png',
+        ],
+        navigateFallbackDenylist: [
+          /^\/(robots\.txt|sitemap\.xml|llms(?:-full)?\.txt|.*\.xml|.*\.txt|\.well-known\/)/,
         ],
         maximumFileSizeToCacheInBytes: 25 * 1024 * 1024,
         runtimeCaching: [

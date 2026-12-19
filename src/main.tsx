@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, hydrateRoot } from 'react-dom/client';
 import './index.css';
 import { initAnalytics } from './analytics/telemetry';
 import { App } from './app/App';
@@ -13,12 +13,18 @@ if (!rootEl) {
   throw new Error('Root element #root not found');
 }
 
-createRoot(rootEl).render(
+const tree = (
   <StrictMode>
     <I18nProvider>
       <ThemeProvider>
         <App />
       </ThemeProvider>
     </I18nProvider>
-  </StrictMode>,
+  </StrictMode>
 );
+
+if (rootEl.hasChildNodes()) {
+  hydrateRoot(rootEl, tree);
+} else {
+  createRoot(rootEl).render(tree);
+}

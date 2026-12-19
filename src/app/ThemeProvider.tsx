@@ -2,7 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { BRAND } from '../config/brand';
@@ -18,45 +18,59 @@ import {
 } from '../lib/theme';
 import { ThemeContext } from './themeContext';
 
+const THEME_CHANGE_EVENT = 'blurrify:themechange';
+
+function subscribeStoredTheme(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === BRAND.themeStorageKey || event.key === null) {
+      onStoreChange();
+    }
+  };
+  window.addEventListener('storage', onStorage);
+  window.addEventListener(THEME_CHANGE_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener(THEME_CHANGE_EVENT, onStoreChange);
+  };
+}
+
+function subscribeSystemScheme(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => {};
+  }
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  mq.addEventListener('change', onStoreChange);
+  return () => {
+    mq.removeEventListener('change', onStoreChange);
+  };
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [preference, setPreference] = useState<ThemePreference>(() =>
-    readStoredThemePreference(),
+  const preference = useSyncExternalStore<ThemePreference>(
+    subscribeStoredTheme,
+    readStoredThemePreference,
+    () => 'system',
   );
-  const [systemScheme, setSystemScheme] = useState<ColorScheme>(() =>
-    getSystemColorScheme(),
+  const systemScheme = useSyncExternalStore<ColorScheme>(
+    subscribeSystemScheme,
+    getSystemColorScheme,
+    () => 'dark',
   );
 
   useEffect(() => {
     applyThemeMeta(preference);
   }, [preference]);
 
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = (event: MediaQueryListEvent) => {
-      setSystemScheme(event.matches ? 'dark' : 'light');
-    };
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === BRAND.themeStorageKey || event.key === null) {
-        setPreference(readStoredThemePreference());
-      }
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
-
   const resolvedTheme = resolveTheme(preference, systemScheme);
 
   const toggleTheme = useCallback(() => {
     const next = computeNextThemePreference(resolvedTheme, systemScheme);
-    setPreference(next);
     persistThemePreference(next);
     applyThemeMeta(next);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
+    }
   }, [resolvedTheme, systemScheme]);
 
   const value = useMemo(

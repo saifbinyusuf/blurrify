@@ -229,6 +229,10 @@ export function ModelManagerDrawer({
       ? Math.min(100, Math.round((summary.cachedBytes / summary.totalBytes) * 100))
       : 0;
 
+  if (!open && busyMode === 'none') {
+    return null;
+  }
+
   return (
     <dialog
       ref={dialogRef}

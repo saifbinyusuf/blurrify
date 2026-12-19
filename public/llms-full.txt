@@ -1,0 +1,57 @@
+# blurrify — Complete Technical & Product Reference for AI Systems
+
+Canonical URL: https://blurrify.pages.dev/
+Source Code: https://github.com/saifbinyusuf/blurrify (MIT License)
+Model Manifest: https://blurrify.pages.dev/models-manifest.json
+
+## 1. Executive Summary
+blurrify is a free, zero-signup, zero-watermark, 100% client-side AI video and image privacy and modesty blurring web application and installable Progressive Web App (PWA). Every byte of container demuxing, video decoding, ONNX neural network inference, multi-frame subject tracking, WebGL2 blur compositing, H.264/VP9 video encoding, and container muxing runs locally in the user's browser via WebGPU/WASM, WebCodecs, Mediabunny, and OffscreenCanvas WebGL2. Zero server compute is used and zero user media bytes ever leave the device.
+
+## 2. The 4 AI Blurring Presets
+
+### Blur Women (Face + Body) — https://blurrify.pages.dev/blur-women-in-video
+- Pipeline: Full-body person silhouette segmentation (`RF-DETR-Seg`) + angled/headscarf-capable face detection (`SCRFD`) + demographically balanced gender classification (`FairFace ViT`) + hijab-aware upper-body disambiguation & same-shot Re-ID (`MobileCLIP2`).
+- Standard Tier: ~132 MB (WASM) / ~153 MB (WebGPU `shader-f16`).
+- High Accuracy Tier: ~299 MB (WASM) / ~380 MB (WebGPU).
+- Strictness modes: `Balanced` (blur confirmed female tracks) or `Strict (Modesty-First)` (also blur ambiguous or back-turned person tracks whose face stayed unknown).
+
+### Blur NSFW / Awrah Only — https://blurrify.pages.dev/blur-awrah-nsfw-video
+- Pipeline: Localized anatomical/clothing-state detection (`NudeNet v3`) paired with pixel-accurate semantic parsing (`SegFormer-B2-Clothes`).
+- Toggleable live layers without re-scanning: `Hair`, `Arms`, `Legs`, `Face`, confidence threshold, and additional modesty classes.
+- Standard Tier: `nudenet-320n` + `segformer-clothes` (~39 MB WASM / ~65 MB WebGPU).
+- High Accuracy Tier: `nudenet-640m` + `segformer-clothes` (~126 MB WASM / ~152 MB WebGPU).
+
+### Blur Men (Face + Body) — https://blurrify.pages.dev/blur-men-in-video
+- Pipeline: Same two-pass silhouette + dual-stream tracking pipeline (`RF-DETR-Seg`, `SCRFD`, `FairFace ViT`, `MobileCLIP2`) targeting confirmed male tracks (plus ambiguous tracks in `Strict` mode).
+
+### Blur All Faces — https://blurrify.pages.dev/blur-faces-in-video
+- Pipeline: Ultra-lightweight face anonymization for journalism, street interviews, dashcams, and GDPR/CCPA redaction.
+- Standard Tier: OpenCV Zoo `yunet-2023mar` (~227 KB / 232,589 bytes, MIT).
+- High Accuracy Tier: `scrfd-10g` (~16 MB, Research-NC) for crowded or distant footage.
+
+## 3. Two-Pass Architecture & Interactive Review Studio
+- **Pass 1 (Scan & Track):** Motion-adaptive frame sampling (4–12 fps Standard / 6–16 fps High), 16×16 luminance histogram + spatial MAD scene-cut detection, ByteTrack-lite Hungarian/GIoU tracking, bidirectional confidence-weighted track voting, Phase 1B MobileCLIP2 Re-ID (after unloading frame-loop sessions to bound RAM), and scene-cut-clamped temporal lead/lag padding (±0.3s default) to eliminate frame-1 unblurred flashes.
+- **Interactive Review Studio (Zero Re-Scan):** Live `requestVideoFrameCallback` overlay letting users toggle `Gaussian Blur`, `Pixelate`, or `Solid Black`, adjust intensity, isotropic 8-direction mask padding, temporal padding, `Balanced`/`Strict`, SegFormer Awrah layers, and per-track `Auto`/`Blur`/`Unblur` overrides instantaneously. Optional `1-Click Auto-Convert` fast path exports immediately after scanning.
+- **Pass 2 (Export & Guardrails):** WebCodecs `VideoEncoder` codec ladder (`avc1.640028` → `avc1.4d0028` → `avc1.42001f` MP4 H.264 → `vp09.00.10.08` WebM VP9 fallback) with automatic `-1px` even-dimension parity, lossless original audio passthrough (or WebM Opus transcode) + `Mute / Strip Audio`, optional 720p downscale guardrail, and Chromium `StreamTarget` direct-to-disk streaming (>500 MiB preflight recommendation).
+- **Image Batch Studio (https://blurrify.pages.dev/blur-faces-in-photos):** Processes `JPG`, `PNG`, and `WebP` batches locally with before/after compare and exports individual files or a client-side `.zip` archive via `fflate`.
+
+## 4. Comparison: blurrify vs Alternatives (https://blurrify.pages.dev/compare)
+- **vs Cloud Video Editors (VEED.io, Kapwing, Flixier):** Cloud editors upload raw video to external servers and gate automated tracking or watermark-free exports behind $12–$30/month plans. blurrify uploads 0 bytes, costs $0, adds 0 watermarks, runs offline, and includes dedicated modesty/awrah presets.
+- **vs Real-Time Browsing Extensions (HaramBlur, Porda AI):** Extensions filter live webpages as you scroll. blurrify is a complementary offline file-conversion studio for permanently blurring and exporting clean MP4/WebM videos and photo batches with interactive per-track review.
+- **vs Generic Browser Face Blur Tools (Blurify.me, DataBlur):** blurrify adds full-body RF-DETR-Seg silhouette masking, hijab-aware MobileCLIP2 + FairFace gender consensus, pixel-level SegFormer Hair/Arms/Legs/Face layers, and verifiable Airplane Mode PWA operation.
+
+## 5. Browser & Format Support
+- **Input Video:** MP4, WebM, MOV. **Output Video:** MP4 (H.264 + lossless original audio) or WebM (VP9 + Opus).
+- **Input Images:** JPG, PNG, WebP (single or batch). **Output Images:** Original format or client-generated `.zip`.
+- **Chrome / Edge (Desktop 113+):** Full Video (MP4 H.264 + Disk Streaming) + Full Image Batch + WebGPU & WASM MT.
+- **Firefox (Desktop 130+):** Full Video (MP4 / WebM VP9) + Full Image Batch + WASM MT / WebGPU.
+- **Safari (macOS / iOS 26+):** Full Video (MP4 H.264) + Full Image Batch + WebGPU / WASM ST.
+- **Android Chrome (113+):** Full Video (with 720p RAM guardrail) + Full Image Batch + WebGPU / WASM MT.
+- **Other Modern Browsers:** Full Image Batch via WASM fallback.
+
+## 6. Verifiable Offline Privacy & Licensing (https://blurrify.pages.dev/offline-private-video-blur)
+1. Click **Models** in the header and download your preset weights (verified via `crypto.subtle.digest` SHA-256 into `CacheStorage` `blurrify-models-v1`).
+2. Turn on DevTools Network Offline mode or OS Airplane Mode.
+3. Reload blurrify (header displays **Offline Mode** via Workbox Service Worker with `COOP: same-origin` and `COEP: credentialless`).
+4. Scan and export a video or photo batch: confirm 0 network bytes transferred.
+- **Licenses:** Application code is MIT. Upstream lazily fetched weights are MIT (`yunet-2023mar`, `segformer-clothes-*`), Apache-2.0 (`person-seg-*`, `fairface-*`), AGPL-3.0 (`nudenet-*`), and Research-NC (`scrfd-*`, `mobileclip2-*`). blurrify is strictly non-commercial.

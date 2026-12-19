@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
  * Validates the built `dist/` directory against Cloudflare Pages deployment
- * requirements and blurrify's offline/privacy invariants:
- *   1. Required files exist (index.html, _headers, sw.js, manifests, ort/*).
- *   2. `_headers` configures COOP: same-origin and COEP: credentialless.
- *   3. Every file in `dist/` is strictly under Cloudflare Pages' 25 MiB cap.
- *   4. Zero `.onnx` weight files exist inside `dist/`.
- *   5. `sw.js` precaches the app shell without duplicates, `.onnx`, or `ort/*.wasm`.
+ * requirements, SEO/GEO prerendering invariants, and blurrify's offline/privacy invariants:
+ *   1. Required files exist (index.html, _headers, sw.js, manifests, ort/*, robots.txt, sitemap.xml, llms*.txt, og-image.png).
+ *   2. Every SEO route is statically prerendered with non-empty HTML, canonical link, OG image, and JSON-LD.
+ *   3. `_headers` configures COOP: same-origin and COEP: credentialless.
+ *   4. Every file in `dist/` is strictly under Cloudflare Pages' 25 MiB cap.
+ *   5. Zero `.onnx` weight files exist inside `dist/`.
+ *   6. `sw.js` precaches the app shell without duplicates, `.onnx`, or `ort/*.wasm`, and denylists crawl files.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,10 +21,28 @@ const REQUIRED_FILES = [
   'sw.js',
   'manifest.webmanifest',
   'models-manifest.json',
+  'robots.txt',
+  'sitemap.xml',
+  'llms.txt',
+  'llms-full.txt',
+  'og-image.png',
   'ort/ort-wasm-simd-threaded.jspi.wasm',
   'ort/ort-wasm-simd-threaded.jspi.mjs',
   'ort/ort-wasm-simd-threaded.wasm',
   'ort/ort-wasm-simd-threaded.mjs',
+];
+
+const PRERENDERED_HTML_FILES = [
+  'index.html',
+  'blur-faces-in-video/index.html',
+  'blur-women-in-video/index.html',
+  'blur-awrah-nsfw-video/index.html',
+  'blur-men-in-video/index.html',
+  'blur-faces-in-photos/index.html',
+  'offline-private-video-blur/index.html',
+  'compare/index.html',
+  'how-it-works/index.html',
+  'privacy-and-licenses/index.html',
 ];
 
 function walkFiles(dir, baseDir = dir) {
@@ -57,6 +76,30 @@ const errors = [];
 for (const rel of REQUIRED_FILES) {
   if (!fs.existsSync(path.join(DIST_DIR, rel))) {
     errors.push(`Missing required file: dist/${rel}`);
+  }
+}
+
+for (const rel of PRERENDERED_HTML_FILES) {
+  const fullPath = path.join(DIST_DIR, rel);
+  if (!fs.existsSync(fullPath)) {
+    errors.push(`Missing prerendered route file: dist/${rel}`);
+    continue;
+  }
+  const html = fs.readFileSync(fullPath, 'utf8');
+  if (html.includes('<div id="root"></div>')) {
+    errors.push(`dist/${rel} has an empty #root container (prerendering did not run)`);
+  }
+  if (!/<h1\b[^>]*>/.test(html)) {
+    errors.push(`dist/${rel} is missing a prerendered <h1> heading`);
+  }
+  if (!/<link\s+rel="canonical"\s+href="https?:\/\/[^"]+"/.test(html)) {
+    errors.push(`dist/${rel} is missing <link rel="canonical">`);
+  }
+  if (!/<meta\s+property="og:image"\s+content="https?:\/\/[^"]+\/og-image\.png"/.test(html)) {
+    errors.push(`dist/${rel} is missing og:image pointing to /og-image.png`);
+  }
+  if (!html.includes('id="blurrify-jsonld" type="application/ld+json"')) {
+    errors.push(`dist/${rel} is missing JSON-LD structured data`);
   }
 }
 
@@ -117,6 +160,12 @@ if (fs.existsSync(swPath)) {
       if (/^ort\/.*\.wasm$/i.test(u)) {
         errors.push(`dist/sw.js must not precache large ORT wasm file: ${u}`);
       }
+      if (u === 'og-image.png') {
+        errors.push('dist/sw.js should not precache og-image.png');
+      }
+    }
+    if (!swText.includes('robots') || !swText.includes('sitemap') || !swText.includes('llms')) {
+      errors.push('dist/sw.js missing navigateFallbackDenylist for robots.txt / sitemap.xml / llms.txt');
     }
     console.log(`[verify-pages] SW precache entries: ${urls.length}`);
   }
@@ -131,5 +180,5 @@ if (errors.length > 0) {
 
 const totalBytes = files.reduce((sum, f) => sum + f.bytes, 0);
 console.log(
-  `[verify-pages] OK: ${files.length} files, ${(totalBytes / (1024 * 1024)).toFixed(2)} MiB total, largest dist/${largest.rel} (${(largest.bytes / (1024 * 1024)).toFixed(2)} MiB < 25.00 MiB cap)`,
+  `[verify-pages] OK: ${files.length} files (${PRERENDERED_HTML_FILES.length} prerendered HTML routes), ${(totalBytes / (1024 * 1024)).toFixed(2)} MiB total, largest dist/${largest.rel} (${(largest.bytes / (1024 * 1024)).toFixed(2)} MiB < 25.00 MiB cap)`,
 );

@@ -509,3 +509,148 @@ dialog.model-drawer {
 .timeline-density-svg:dir(rtl) {
   transform: scaleX(-1);
 }
+
+/* Defer layout/paint for strictly below-the-fold documentation & SEO sections */
+.blurrify-below-fold {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 520px;
+}
+
+/* Responsive accessible data table (Modern Web Guidance: sticky headers + @container stacked cards) */
+.blurrify-table-wrap {
+  container-type: inline-size;
+  overflow: auto;
+  max-inline-size: 100%;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.875rem;
+  background-color: var(--bg-surface);
+}
+
+.blurrify-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: start;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.blurrify-table caption {
+  padding: 0.875rem 1rem;
+  text-align: start;
+  font-weight: 600;
+  color: var(--text-primary);
+  background-color: var(--bg-elevated);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.blurrify-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  padding: 0.75rem 1rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+  background-color: var(--bg-elevated);
+  border-block-end: 1px solid var(--border-strong);
+  vertical-align: bottom;
+}
+
+.blurrify-table tbody th,
+.blurrify-table tbody td {
+  padding: 0.75rem 1rem;
+  border-block-end: 1px solid var(--border-subtle);
+  vertical-align: top;
+}
+
+.blurrify-table tbody tr:last-child th,
+.blurrify-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.blurrify-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  font-weight: 600;
+  color: var(--text-primary);
+  background-color: var(--bg-surface);
+}
+
+.blurrify-table tbody td {
+  color: var(--text-secondary);
+}
+
+@container (width < 42rem) {
+  .blurrify-table,
+  .blurrify-table thead,
+  .blurrify-table tbody,
+  .blurrify-table tr,
+  .blurrify-table th,
+  .blurrify-table td {
+    display: block;
+  }
+
+  .blurrify-table thead {
+    display: none;
+  }
+
+  .blurrify-table tbody {
+    padding: 0.75rem;
+  }
+
+  .blurrify-table tbody tr {
+    margin-block-end: 0.75rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 0.75rem;
+    overflow: hidden;
+    background-color: var(--bg-surface);
+  }
+
+  .blurrify-table tbody tr:last-child {
+    margin-block-end: 0;
+  }
+
+  .blurrify-table tbody th {
+    position: sticky;
+    inset-block-start: 0;
+    inset-inline-start: auto;
+    z-index: 2;
+    background-color: var(--bg-elevated);
+    border-block-end: 1px solid var(--border-subtle);
+  }
+
+  .blurrify-table tbody td {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.625rem 0.875rem;
+  }
+
+  .blurrify-table tbody td::before {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--text-muted);
+  }
+
+  .blurrify-table tbody td:nth-child(2)::before {
+    content: var(--col-2);
+  }
+
+  .blurrify-table tbody td:nth-child(3)::before {
+    content: var(--col-3);
+  }
+
+  .blurrify-table tbody td:nth-child(4)::before {
+    content: var(--col-4);
+  }
+
+  .blurrify-table tbody td:nth-child(5)::before {
+    content: var(--col-5);
+  }
+}

@@ -1,0 +1,29 @@
+# blurrify
+
+> blurrify is a free, zero-signup, zero-watermark, open-source (MIT) Progressive Web App that automatically blurs faces, women, men, or NSFW/awrah regions in videos (MP4, WebM, MOV) and photo batches (JPG, PNG, WebP) 100% locally in the user's browser using WebGPU/WASM ONNX Runtime, WebCodecs, Mediabunny, and WebGL2—with zero media uploads and full offline Airplane Mode support.
+
+## Core Facts
+- **Canonical URL:** https://blurrify.pages.dev/
+- **Price & Account:** Free forever, zero signup, zero watermarks, zero upload caps.
+- **Privacy Guarantee:** 0 bytes of user media ever leave the device. After lazily caching SHA-256-verified ONNX weights into browser `CacheStorage`, blurrify works completely offline in Airplane Mode.
+- **Application License:** MIT (https://github.com/saifbinyusuf/blurrify). Upstream lazily fetched ONNX weights carry per-model licenses (`MIT`, `Apache-2.0`, `AGPL-3.0`, `Research-NC`); blurrify is strictly non-commercial.
+- **Complete Technical Reference:** https://blurrify.pages.dev/llms-full.txt
+
+## Offline Blur Tools
+- [Blur Studio (Home)](https://blurrify.pages.dev/): Full client-side AI video and image privacy & modesty blur workspace with 4 presets and Interactive Review Studio.
+- [Blur Faces in Video](https://blurrify.pages.dev/blur-faces-in-video): Automatic moving-face tracking and redaction using lightweight ~227 KB YuNet (Standard) or ~16 MB SCRFD-10g (High Accuracy) with per-face overrides and lossless audio passthrough.
+- [Blur Women in Video](https://blurrify.pages.dev/blur-women-in-video): Full-body silhouette masking (`RF-DETR-Seg`) + `SCRFD` + `FairFace ViT` + hijab-aware `MobileCLIP2` track consensus with `Balanced` and `Strict (Modesty-First)` modes.
+- [Blur Awrah & NSFW in Video](https://blurrify.pages.dev/blur-awrah-nsfw-video): Localized `NudeNet v3` detection combined with live-toggleable pixel-accurate `SegFormer-B2-Clothes` masks for `Hair`, `Arms`, `Legs`, and `Face`.
+- [Blur Men in Video](https://blurrify.pages.dev/blur-men-in-video): Two-pass full-body silhouette masking and bidirectional track voting targeting male subjects.
+- [Batch Blur Faces & People in Photos](https://blurrify.pages.dev/blur-faces-in-photos): Local batch photo blurring (`JPG`, `PNG`, `WebP`) with live blur controls, per-region overrides, and client-side `.ZIP` export (`fflate`).
+
+## Guides, Architecture & Comparisons
+- [Compare blurrify vs HaramBlur, VEED & Kapwing](https://blurrify.pages.dev/compare): Objective side-by-side comparison of blurrify vs cloud video editors and real-time browsing extensions.
+- [Offline & Zero-Upload Verification Guide](https://blurrify.pages.dev/offline-private-video-blur): 5-step Airplane Mode verification protocol proving 0 network bytes leave the browser during video conversion.
+- [How It Works (Technical Architecture & Models)](https://blurrify.pages.dev/how-it-works): Two-pass WebGPU/WASM + WebCodecs + Mediabunny + WebGL2 architecture, 16-model ONNX matrix, and browser compatibility.
+- [Privacy Policy & Model Licenses](https://blurrify.pages.dev/privacy-and-licenses): Zero-data-collection guarantee, optional cookieless telemetry allowlist, MIT source code, and per-model upstream license registry.
+
+## Source & Manifests
+- [GitHub Repository](https://github.com/saifbinyusuf/blurrify): Application source code, tests, and Cloudflare Pages verification script.
+- [Models Manifest JSON](https://blurrify.pages.dev/models-manifest.json): Exact SHA-256 digests and byte lengths for all 16 lazily loaded ONNX models.
+- [Full LLM Reference](https://blurrify.pages.dev/llms-full.txt): Single-file comprehensive documentation of presets, models, codecs, browsers, comparisons, and FAQs.

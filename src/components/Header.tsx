@@ -13,22 +13,32 @@ import { useI18n } from '../i18n';
 import { useTheme } from '../app/themeContext';
 import type { BrowserCapabilities, PwaState } from '../types/pipeline';
 import { BrandMark } from './BrandMark';
+import { RouteLink } from './RouteLink';
 
 interface HeaderProps {
+  currentPath: string;
   capabilities: BrowserCapabilities | null;
   pwa: PwaState;
   hasActiveMedia: boolean;
   cachedModelsSummary?: { cached: number; total: number } | null;
+  onNavigate: (path: string) => void;
   onResetHome: () => void;
   onOpenCapabilities: () => void;
   onOpenModels: () => void;
 }
 
+const HEADER_NAV_LINKS: ReadonlyArray<{ path: string; label: string }> = [
+  { path: '/compare', label: 'Compare' },
+  { path: '/how-it-works', label: 'How It Works' },
+];
+
 export function Header({
+  currentPath,
   capabilities,
   pwa,
   hasActiveMedia,
   cachedModelsSummary,
+  onNavigate,
   onResetHome,
   onOpenCapabilities,
   onOpenModels,
@@ -69,26 +79,22 @@ export function Header({
     <header className="sticky top-0 z-30 border-b border-border-subtle bg-surface/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3">
-          {hasActiveMedia ? (
-            <button
-              type="button"
-              onClick={onResetHome}
-              aria-label={t('header.homeAria')}
-              className="group flex items-center gap-2.5 rounded-lg text-start transition-opacity hover:opacity-90"
-            >
-              <BrandMark className="size-8 shrink-0" />
-              <span className="text-lg font-bold tracking-tight text-primary">
-                {BRAND.name}
-              </span>
-            </button>
-          ) : (
-            <div className="flex items-center gap-2.5">
-              <BrandMark className="size-8 shrink-0" />
-              <span className="text-lg font-bold tracking-tight text-primary">
-                {BRAND.name}
-              </span>
-            </div>
-          )}
+          <RouteLink
+            to="/"
+            onNavigate={(path) => {
+              if (hasActiveMedia) {
+                onResetHome();
+              }
+              onNavigate(path);
+            }}
+            aria-label={t('header.homeAria')}
+            className="group flex items-center gap-2.5 rounded-lg text-start transition-opacity hover:opacity-90"
+          >
+            <BrandMark className="size-8 shrink-0" />
+            <span className="text-lg font-bold tracking-tight text-primary">
+              {BRAND.name}
+            </span>
+          </RouteLink>
 
           <span className="inline-flex items-center gap-1.5 rounded-full border border-status-ok/30 bg-status-ok-bg px-2.5 py-1 text-xs font-medium text-status-ok">
             {pwa.isOnline ? (
@@ -107,9 +113,32 @@ export function Header({
         </div>
 
         <nav
-          aria-label="Workspace utilities"
+          aria-label="Primary navigation and workspace utilities"
           className="flex flex-wrap items-center gap-2"
         >
+          {!hasActiveMedia && (
+            <div className="hidden items-center gap-1 pe-1 md:flex">
+              {HEADER_NAV_LINKS.map((item) => {
+                const isCurrent = currentPath === item.path;
+                return (
+                  <RouteLink
+                    key={item.path}
+                    to={item.path}
+                    onNavigate={onNavigate}
+                    aria-current={isCurrent ? 'page' : undefined}
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      isCurrent
+                        ? 'bg-accent-soft/40 text-accent'
+                        : 'text-secondary hover:text-primary'
+                    }`}
+                  >
+                    {item.label}
+                  </RouteLink>
+                );
+              })}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onOpenCapabilities}

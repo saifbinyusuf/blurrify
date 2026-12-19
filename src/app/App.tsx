@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Play } from 'lucide-react';
 import {
   bucketDuration,
@@ -8,6 +8,9 @@ import {
 } from '../analytics/telemetry';
 import { BRAND } from '../config/brand';
 import { useI18n } from '../i18n';
+import { applyClientHead } from '../seo/head';
+import { getGuideRoutes, getToolRoutes } from '../seo/routes';
+import { useAppRoute } from '../seo/router';
 import {
   detectBrowserCapabilities,
   shouldRecommend720pGuardrail,
@@ -54,7 +57,12 @@ import { MediaSummaryCard } from '../components/MediaSummaryCard';
 import { ModelManagerDrawer } from '../components/ModelManagerDrawer';
 import { PresetConfigurator } from '../components/PresetConfigurator';
 import { ReviewStudio } from '../components/ReviewStudio';
+import { RouteLink } from '../components/RouteLink';
 import { ScanProgress } from '../components/ScanProgress';
+import {
+  BreadcrumbNav,
+  SeoContentSections,
+} from '../components/SeoContentSections';
 
 const DEFAULT_CONFIG: SessionConfig = {
   preset: 'women',
@@ -66,9 +74,14 @@ const DEFAULT_CONFIG: SessionConfig = {
   downscale720p: false,
 };
 
-export function App() {
+export interface AppProps {
+  initialPath?: string;
+}
+
+export function App({ initialPath }: AppProps = {}) {
   const { t } = useI18n();
   const pwa = usePwa();
+  const { route, navigate } = useAppRoute(initialPath);
 
   const [capabilities, setCapabilities] = useState<BrowserCapabilities | null>(
     null,
@@ -77,7 +90,52 @@ export function App() {
   const [mediaKind, setMediaKind] = useState<MediaKind>('image');
   const [mediaFiles, setMediaFiles] = useState<LoadedMediaFile[]>([]);
   const [dropError, setDropError] = useState<string | null>(null);
-  const [config, setConfig] = useState<SessionConfig>(DEFAULT_CONFIG);
+  const [routedConfig, setRoutedConfig] = useState<{
+    config: SessionConfig;
+    presetOverridePath: string | null;
+  }>(() => ({
+    config: {
+      ...DEFAULT_CONFIG,
+      preset: route.defaultPreset ?? DEFAULT_CONFIG.preset,
+    },
+    presetOverridePath: null,
+  }));
+
+  const config = useMemo<SessionConfig>(() => {
+    if (
+      phase === 'idle' &&
+      route.defaultPreset &&
+      routedConfig.presetOverridePath !== route.path &&
+      routedConfig.config.preset !== route.defaultPreset
+    ) {
+      return { ...routedConfig.config, preset: route.defaultPreset };
+    }
+    return routedConfig.config;
+  }, [phase, route.defaultPreset, route.path, routedConfig]);
+
+  const setConfig = useCallback(
+    (updater: SessionConfig | ((prev: SessionConfig) => SessionConfig)) => {
+      setRoutedConfig((prev) => {
+        const effectivePrev =
+          phase === 'idle' &&
+          route.defaultPreset &&
+          prev.presetOverridePath !== route.path &&
+          prev.config.preset !== route.defaultPreset
+            ? { ...prev.config, preset: route.defaultPreset }
+            : prev.config;
+        const next =
+          typeof updater === 'function' ? updater(effectivePrev) : updater;
+        const presetChanged = next.preset !== effectivePrev.preset;
+        return {
+          config: next,
+          presetOverridePath: presetChanged
+            ? route.path
+            : prev.presetOverridePath,
+        };
+      });
+    },
+    [phase, route.defaultPreset, route.path],
+  );
   const [videoScanProgress, setVideoScanProgress] =
     useState<WorkerProgressEvent | null>(null);
   const [videoScanResult, setVideoScanResult] =
@@ -201,33 +259,35 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    let dynamicTitle: string | undefined;
     if (phase === 'idle' || mediaFiles.length === 0) {
-      document.title = t('app.titleLanding');
+      dynamicTitle = route.title;
     } else if (
       (phase === 'downloading_models' || phase === 'scanning') &&
       mediaKind === 'video'
     ) {
-      document.title = t('app.titleVideoScan', { name: mediaFiles[0].name });
+      dynamicTitle = t('app.titleVideoScan', { name: mediaFiles[0].name });
     } else if (phase === 'reviewing' && mediaKind === 'video') {
-      document.title = t('app.titleReviewStudio', { name: mediaFiles[0].name });
+      dynamicTitle = t('app.titleReviewStudio', { name: mediaFiles[0].name });
     } else if (phase === 'exporting' && mediaKind === 'video') {
-      document.title = t('app.titleVideoExport', { name: mediaFiles[0].name });
+      dynamicTitle = t('app.titleVideoExport', { name: mediaFiles[0].name });
     } else if (phase === 'done' && mediaKind === 'video') {
-      document.title = t('app.titleVideoDone', { name: mediaFiles[0].name });
+      dynamicTitle = t('app.titleVideoDone', { name: mediaFiles[0].name });
     } else if (phase === 'reviewing' && mediaKind === 'image') {
       const label =
         mediaFiles.length === 1
           ? mediaFiles[0].name
           : t('config.imageBatchSummary', { count: mediaFiles.length });
-      document.title = t('app.titleImageStudio', { name: label });
+      dynamicTitle = t('app.titleImageStudio', { name: label });
     } else {
       const label =
         mediaFiles.length === 1
           ? mediaFiles[0].name
           : t('config.imageBatchSummary', { count: mediaFiles.length });
-      document.title = t('app.titleConfigure', { name: label });
+      dynamicTitle = t('app.titleConfigure', { name: label });
     }
-  }, [phase, mediaKind, mediaFiles, t]);
+    applyClientHead(route, BRAND.siteUrl, dynamicTitle);
+  }, [phase, mediaKind, mediaFiles, route, t]);
 
   const revokeAllMedia = useCallback((files: LoadedMediaFile[]) => {
     for (const item of files) {
@@ -664,7 +724,7 @@ export function App() {
 
       setPhase('configuring');
     },
-    [capabilities, clearVideoExportState, revokeAllMedia, t],
+    [capabilities, clearVideoExportState, revokeAllMedia, setConfig, t],
   );
 
   const handleAddImages = useCallback(
@@ -724,10 +784,17 @@ export function App() {
       </a>
 
       <Header
+        currentPath={route.path}
         capabilities={capabilities}
         pwa={pwa}
         hasActiveMedia={phase !== 'idle'}
         cachedModelsSummary={cachedModelsSummary}
+        onNavigate={(targetPath) => {
+          if (phase !== 'idle') {
+            handleResetHome();
+          }
+          navigate(targetPath);
+        }}
         onResetHome={handleResetHome}
         onOpenCapabilities={() => setCapabilitiesOpen(true)}
         onOpenModels={() => setModelsOpen(true)}
@@ -739,34 +806,43 @@ export function App() {
 
           {phase === 'idle' ? (
             <>
-              <section className="mx-auto max-w-3xl text-center">
-                <p className="inline-flex items-center rounded-full border border-border-strong bg-surface px-3 py-1 text-xs font-medium text-accent">
-                  {t('hero.eyebrow')}
-                </p>
-                <h1
-                  id="main-heading"
-                  tabIndex={-1}
-                  className="mt-4 text-3xl font-bold tracking-tight text-primary sm:text-4xl"
-                >
-                  {t('hero.heading')}
-                </h1>
-                <p className="mt-3 text-base leading-relaxed text-secondary sm:text-lg">
-                  {t('hero.subheading')}
-                </p>
-              </section>
+              <div className="space-y-3">
+                <BreadcrumbNav route={route} onNavigate={navigate} />
+                <section className="mx-auto max-w-3xl text-center">
+                  <p className="inline-flex items-center rounded-full border border-border-strong bg-surface px-3 py-1 text-xs font-medium text-accent">
+                    {route.eyebrow}
+                  </p>
+                  <h1
+                    id="main-heading"
+                    tabIndex={-1}
+                    className="mt-4 text-3xl font-bold tracking-tight text-primary sm:text-4xl"
+                  >
+                    {route.h1}
+                  </h1>
+                  <p className="mt-3 text-base leading-relaxed text-secondary sm:text-lg">
+                    {route.subheading}
+                  </p>
+                </section>
+              </div>
 
-              <Dropzone
-                errorMessage={dropError}
-                onFilesSelected={(files) => {
-                  void handleFilesSelected(files);
-                }}
-              />
+              {route.kind !== 'guide' && (
+                <>
+                  <Dropzone
+                    errorMessage={dropError}
+                    onFilesSelected={(files) => {
+                      void handleFilesSelected(files);
+                    }}
+                  />
 
-              <PresetConfigurator
-                config={config}
-                onChange={setConfig}
-                mode="landing"
-              />
+                  <PresetConfigurator
+                    config={config}
+                    onChange={setConfig}
+                    mode="landing"
+                  />
+                </>
+              )}
+
+              <SeoContentSections route={route} onNavigate={navigate} />
             </>
           ) : phase === 'reviewing' && mediaKind === 'image' ? (
             <ImageBatchStudio
@@ -977,31 +1053,112 @@ export function App() {
       </main>
 
       <footer className="border-t border-border-subtle bg-surface/60">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 text-xs text-muted sm:px-6">
-          <p>{t('footer.privacy')}</p>
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={() => setCapabilitiesOpen(true)}
-              className="font-medium text-secondary hover:text-accent"
-            >
-              {t('footer.diagnosticsLink')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setModelsOpen(true)}
-              className="font-medium text-secondary hover:text-accent"
-            >
-              {t('footer.modelsLink')}
-            </button>
-            <a
-              href={BRAND.repoUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-secondary hover:text-accent"
-            >
-              {t('footer.sourceLink')}
-            </a>
+        <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 text-xs text-muted sm:px-6">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+            <div className="space-y-2">
+              <p className="font-semibold tracking-wide text-primary uppercase">
+                Offline Blur Tools
+              </p>
+              <ul className="space-y-1.5">
+                {getToolRoutes().map((tool) => (
+                  <li key={tool.path}>
+                    <RouteLink
+                      to={tool.path}
+                      onNavigate={(targetPath) => {
+                        if (phase !== 'idle') handleResetHome();
+                        navigate(targetPath);
+                      }}
+                      className="text-secondary hover:text-accent"
+                    >
+                      {tool.breadcrumbLabel}
+                    </RouteLink>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="space-y-2">
+              <p className="font-semibold tracking-wide text-primary uppercase">
+                Guides &amp; Architecture
+              </p>
+              <ul className="space-y-1.5">
+                {getGuideRoutes().map((guide) => (
+                  <li key={guide.path}>
+                    <RouteLink
+                      to={guide.path}
+                      onNavigate={(targetPath) => {
+                        if (phase !== 'idle') handleResetHome();
+                        navigate(targetPath);
+                      }}
+                      className="text-secondary hover:text-accent"
+                    >
+                      {guide.breadcrumbLabel}
+                    </RouteLink>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="space-y-2">
+              <p className="font-semibold tracking-wide text-primary uppercase">
+                Diagnostics &amp; Open Source
+              </p>
+              <ul className="space-y-1.5">
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => setCapabilitiesOpen(true)}
+                    className="font-medium text-secondary hover:text-accent"
+                  >
+                    {t('footer.diagnosticsLink')}
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => setModelsOpen(true)}
+                    className="font-medium text-secondary hover:text-accent"
+                  >
+                    {t('footer.modelsLink')}
+                  </button>
+                </li>
+                <li>
+                  <a
+                    href={BRAND.repoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-secondary hover:text-accent"
+                  >
+                    {t('footer.sourceLink')}
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/llms.txt"
+                    className="font-medium text-secondary hover:text-accent"
+                  >
+                    llms.txt (AI Reference)
+                  </a>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-4">
+            <p>{t('footer.privacy')}</p>
+            <p>
+              <RouteLink
+                to="/"
+                onNavigate={(targetPath) => {
+                  if (phase !== 'idle') handleResetHome();
+                  navigate(targetPath);
+                }}
+                className="font-semibold text-secondary hover:text-accent"
+              >
+                {BRAND.displayName}
+              </RouteLink>{' '}
+              · v{BRAND.version}
+            </p>
           </div>
         </div>
       </footer>

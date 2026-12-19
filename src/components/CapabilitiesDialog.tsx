@@ -56,6 +56,10 @@ export function CapabilitiesDialog({
     }
   };
 
+  if (!open) {
+    return null;
+  }
+
   return (
     <dialog
       ref={dialogRef}
