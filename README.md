@@ -1,6 +1,6 @@
 # blurrify
 
-**100% Local · Zero Uploads · Works Offline**
+**100% Local · Zero Uploads · Works Offline** · **Live App:** [https://blurrify.pages.dev/](https://blurrify.pages.dev/)
 
 `blurrify` is a free, zero-signup, zero-watermark, client-side AI video and image modesty/privacy blurring web app and installable Progressive Web App (PWA). Every byte of demuxing, decoding, ONNX inference, tracking, compositing, encoding, and muxing executes locally in your browser using **WebGPU / WASM**, **WebCodecs**, **Mediabunny**, and **WebGL2**—with **zero server compute** and **zero media leaving your device**.
 
@@ -37,16 +37,16 @@
 
 ## Lazy-Loaded Model Matrix
 
-Models are never bundled in the JS build. They download once per preset from Hugging Face Hub, verify SHA-256 via `crypto.subtle.digest`, and persist inside `CacheStorage` (`blurrify-models-v1`).
+Models are never bundled in the JS build. They download once per preset from Hugging Face Hub (`public/models-manifest.json` `v2.1.0`), verify SHA-256 via `crypto.subtle.digest`, and persist inside `CacheStorage` (`blurrify-models-v1`). WebGPU-capable browsers automatically select native `FP16`/`Q4F16` variants where available, falling back cleanly to `Q8`/`Q4` on WASM or if WebGPU fails.
 
 | Preset | Standard Tier *(Default)* | High Accuracy Tier *(Opt-In)* |
 | :--- | :--- | :--- |
 | **Blur All Faces** | `yunet-2023mar` (`~227 KB`) | `scrfd-10g` (`~16 MB`) |
-| **Blur NSFW / Awrah Only** | `nudenet-320n` + `segformer-clothes-q8` (`~39 MB`) | `nudenet-640m` + `segformer-clothes-q8` (`~126 MB`) |
-| **Blur Women (Face + Body)** | `person-seg-lite` + `scrfd-2.5g` + `fairface-q4` + `mobileclip2-s0` (`~132 MB`) | `person-seg-high` + `scrfd-10g` + `fairface-q8` + `mobileclip2-s2` (`~299 MB`) |
-| **Blur Men (Face + Body)** | `person-seg-lite` + `scrfd-2.5g` + `fairface-q4` + `mobileclip2-s0` (`~132 MB`) | `person-seg-high` + `scrfd-10g` + `fairface-q8` + `mobileclip2-s2` (`~299 MB`) |
+| **Blur NSFW / Awrah Only** | `nudenet-320n` + `segformer-clothes-q8` (`~39 MB` WASM) / `segformer-clothes-fp16` (`~65 MB` WebGPU) | `nudenet-640m` + `segformer-clothes-q8` (`~126 MB` WASM) / `segformer-clothes-fp16` (`~152 MB` WebGPU) |
+| **Blur Women (Face + Body)** | `person-seg-lite` + `scrfd-2.5g` + `fairface-q4` + `mobileclip2-s0` (`~132 MB` WASM) · or `person-seg-lite-fp16` + `fairface-q4f16` (on `shader-f16`) (`~153 MB` WebGPU) | `person-seg-high` + `scrfd-10g` + `fairface-q8` + `mobileclip2-s2` (`~299 MB` WASM) · or `fairface-fp16` (`~380 MB` WebGPU) |
+| **Blur Men (Face + Body)** | `person-seg-lite` + `scrfd-2.5g` + `fairface-q4` + `mobileclip2-s0` (`~132 MB` WASM) · or `person-seg-lite-fp16` + `fairface-q4f16` (on `shader-f16`) (`~153 MB` WebGPU) | `person-seg-high` + `scrfd-10g` + `fairface-q8` + `mobileclip2-s2` (`~299 MB` WASM) · or `fairface-fp16` (`~380 MB` WebGPU) |
 
-See [`MODEL_LICENSES.md`](./MODEL_LICENSES.md) for the complete 12-model SHA-256 manifest and per-model license table (`MIT`, `Apache-2.0`, `AGPL-3.0`, `Research-NC`).
+See [`MODEL_LICENSES.md`](./MODEL_LICENSES.md) for the complete 16-model SHA-256 manifest and per-model license table (`MIT`, `Apache-2.0`, `AGPL-3.0`, `Research-NC`).
 
 ---
 
@@ -100,6 +100,8 @@ Only 4 bucketed events are ever dispatched (`model_loaded`, `scan_completed`, `v
 
 ## Deploying to Cloudflare Pages (`$0/month`)
 
+**Production URL:** [https://blurrify.pages.dev/](https://blurrify.pages.dev/)
+
 Every asset in `dist/` is strictly under Cloudflare Pages' **25 MiB** per-file cap (largest file is `ort/ort-wasm-simd-threaded.jspi.wasm` at `~17.1 MiB`), and [`public/_headers`](./public/_headers) automatically configures `COOP: same-origin`, `COEP: credentialless`, security headers, and immutable caching for `/assets/*` and `/ort/*`.
 
 ### Option A: Git-Connected Dashboard (Recommended)
@@ -108,7 +110,7 @@ Every asset in `dist/` is strictly under Cloudflare Pages' **25 MiB** per-file c
    - **Framework preset:** Vite
    - **Build command:** `npm run build`
    - **Build output directory:** `dist`
-3. *(Optional)* Add `VITE_UMAMI_WEBSITE_ID` / `VITE_CF_BEACON_TOKEN` under **Settings → Environment variables**.
+3. Under **Settings → Environment variables**, set **`NODE_VERSION` = `22`** (Vite 8 requires Node `20.19+` or `22.12+`) and optionally add `VITE_UMAMI_WEBSITE_ID` / `VITE_CF_BEACON_TOKEN`.
 
 ### Option B: CLI Deploy
 ```bash
