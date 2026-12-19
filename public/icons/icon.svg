@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="blurrify">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#090d16" />
+    </linearGradient>
+    <linearGradient id="shield" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2dd4bf" />
+      <stop offset="100%" stop-color="#0d9488" />
+    </linearGradient>
+    <linearGradient id="bar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#99f6e4" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#5eead4" stop-opacity="0.72" />
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg)" />
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="none" stroke="#1e293b" stroke-width="8" />
+  <path
+    d="M256 96L392 148V248C392 334 334 402 256 426C178 402 120 334 120 248V148L256 96Z"
+    fill="#111c2e"
+    stroke="url(#shield)"
+    stroke-width="14"
+    stroke-linejoin="round"
+  />
+  <rect x="172" y="192" width="168" height="28" rx="14" fill="url(#bar)" />
+  <rect x="156" y="242" width="200" height="28" rx="14" fill="url(#bar)" opacity="0.88" />
+  <rect x="184" y="292" width="144" height="28" rx="14" fill="url(#bar)" opacity="0.74" />
+</svg>

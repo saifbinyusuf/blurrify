@@ -1,0 +1,156 @@
+{
+  "app": {
+    "skipToContent": "Skip to main content",
+    "titleLanding": "blurrify — Local AI Privacy & Modesty Blur",
+    "titleConfigure": "Configure {name} — blurrify",
+    "tagline": "100% Local · Zero Uploads · Works Offline"
+  },
+  "header": {
+    "homeAria": "Return to blurrify start screen",
+    "offlineReadyBadge": "100% Local · Offline Ready",
+    "localOnlyBadge": "100% Local · Works Offline",
+    "offlineStatus": "Offline Mode",
+    "capabilityChecking": "Probing runtime...",
+    "capabilitySummary": "{backend} · {media}",
+    "capabilityAria": "Open browser runtime capabilities and codec diagnostics",
+    "modelsButton": "Models",
+    "modelsAria": "Open AI model registry and license info",
+    "installButton": "Install App",
+    "installAria": "Install blurrify as an offline desktop or mobile app",
+    "updateButton": "Update Ready",
+    "updateAria": "Reload to activate the latest offline version",
+    "themeToLight": "Switch to light mode",
+    "themeToDark": "Switch to dark mode"
+  },
+  "hero": {
+    "eyebrow": "Zero-Signup · Zero Watermark · Free Forever",
+    "heading": "Blur faces, people, or awrah locally in your browser.",
+    "subheading": "Drop a video or image batch to scan and export permanently blurred files on your own hardware. Zero bytes ever leave your device."
+  },
+  "compatibility": {
+    "videoUnsupportedTitle": "Video export is unavailable in this browser",
+    "videoUnsupportedBody": "WebCodecs video encoding/decoding requires Chrome or Edge 113+, Firefox 130+, or Safari 26+. Image blurring still works locally right here.",
+    "singleThreadTitle": "Running in single-threaded WASM compatibility mode",
+    "singleThreadBody": "Cross-origin isolation or WebGPU is unavailable in this environment. Image and video processing will still work locally at a slower fallback speed."
+  },
+  "dropzone": {
+    "heading": "Drop a video or image batch",
+    "subheading": "Everything runs locally in memory via WebGPU, WebAssembly, and WebCodecs.",
+    "browseButton": "Choose Media File(s)",
+    "sampleButton": "Try a Sample Image",
+    "sampleGenerating": "Generating sample...",
+    "formatsLabel": "Supported formats",
+    "dropActive": "Release to load media locally",
+    "errors": {
+      "empty": "No valid files were selected.",
+      "unsupported": "Unsupported file format ({names}). Supported: MP4, WebM, MOV, JPG, PNG, WebP.",
+      "mixed_media": "Cannot mix video and image files in one session. Drop either one video or an image batch.",
+      "multiple_videos": "Please select one video file at a time (images can be dropped in batches)."
+    }
+  },
+  "presets": {
+    "legend": "Blurring Preset",
+    "women": {
+      "title": "Blur Women (Face + Body)",
+      "description": "Full-body silhouette masking with bidirectional face-gender track consensus."
+    },
+    "nsfw_awrah": {
+      "title": "Blur NSFW / Awrah Only",
+      "description": "Localized anatomical and clothing-state detection with feathered rounded boxes."
+    },
+    "men": {
+      "title": "Blur Men (Face + Body)",
+      "description": "Full-body silhouette masking for matched male tracks with temporal propagation."
+    },
+    "all_faces": {
+      "title": "Blur All Faces",
+      "description": "Ultra-lightweight (~350 KB) face detector for rapid privacy anonymization."
+    },
+    "modelEstimate": "On-demand models: ~{size}"
+  },
+  "config": {
+    "backToDropzone": "Change Media",
+    "sectionTitle": "Session Configuration",
+    "strictnessLabel": "Ambiguous Track Strictness",
+    "strictnessBalanced": "Balanced",
+    "strictnessBalancedHint": "Blur only tracks confirmed as target gender.",
+    "strictnessStrict": "Strict (Modesty-First)",
+    "strictnessStrictHint": "Also blur person tracks whose face stayed unknown.",
+    "tierLabel": "Model Quality Tier",
+    "tierStandard": "Standard",
+    "tierStandardHint": "Fastest local inference, smallest download.",
+    "tierHigh": "High Accuracy",
+    "tierHighHint": "WebGPU recommended for crowded or distant scenes.",
+    "styleLabel": "Default Blur Style",
+    "styleGaussian": "Gaussian Blur",
+    "stylePixelate": "Pixelate",
+    "styleBlack": "Solid Black",
+    "audioLabel": "Audio Track",
+    "audioPassthrough": "Keep Original Audio (Lossless)",
+    "audioMute": "Mute / Strip Audio",
+    "autoConvertLabel": "1-Click Auto-Convert",
+    "autoConvertHint": "Skip Interactive Review and export automatically after scanning.",
+    "mobile720pLabel": "Downscale Export to 720p",
+    "mobile720pHint": "Recommended on mobile or low-RAM devices for clips >1080p or >5 min.",
+    "evenDimNotice": "Odd source dimensions ({width}×{height}) will be automatically padded/cropped by 1px for H.264 compatibility.",
+    "addMoreImages": "Add Images",
+    "removeImageAria": "Remove {name} from batch",
+    "videoSummary": "Video",
+    "imageBatchSummary": "{count} image(s) queued",
+    "unknownDimensions": "Dimensions pending",
+    "startButtonVideo": "Prepare Local Scan",
+    "startButtonImages": "Prepare Image Batch",
+    "foundationTitle": "Phase 1 Foundation Ready",
+    "foundationBody": "Your workspace, preset ({preset}), {tier} tier (~{size} on-demand models), and local {backend} runtime diagnostics are verified. Phase 2 activates local ONNX image inference and WebGL2 blurring; Phase 3 activates two-pass video scanning."
+  },
+  "capabilitiesDialog": {
+    "title": "Runtime & Codec Capabilities",
+    "subtitle": "Live hardware, isolation, and WebCodecs diagnostics measured locally in this browser.",
+    "closeButton": "Close",
+    "recommendedBackend": "Recommended ML Backend",
+    "webgpu": "WebGPU Adapter",
+    "crossOriginIsolation": "Cross-Origin Isolation (COOP/COEP)",
+    "sharedArrayBuffer": "SharedArrayBuffer",
+    "wasmSimd": "WebAssembly SIMD",
+    "webcodecsDecode": "WebCodecs VideoDecoder",
+    "webcodecsEncode": "WebCodecs VideoEncoder",
+    "offscreenWebgl": "OffscreenCanvas + WebGL2",
+    "rvfc": "requestVideoFrameCallback",
+    "fileSystemAccess": "Streaming Save Picker",
+    "pwaStorage": "Cache API + Service Worker",
+    "deviceProfile": "Device Profile",
+    "codecLadderTitle": "Video Encoder Codec Ladder",
+    "statusSupported": "Supported",
+    "statusAvailable": "Available",
+    "statusEnabled": "Enabled",
+    "statusUnavailable": "Unavailable",
+    "statusDisabled": "Disabled",
+    "selectedCodecBadge": "Selected",
+    "backendLabels": {
+      "webgpu": "WebGPU (GPU Accelerated)",
+      "wasm_mt": "WASM Multi-Threaded SIMD",
+      "wasm_st": "WASM Single-Threaded Fallback"
+    },
+    "mediaLabels": {
+      "mp4": "MP4 (H.264)",
+      "webm": "WebM (VP9)",
+      "imagesOnly": "Images Only"
+    }
+  },
+  "modelsDialog": {
+    "title": "On-Demand ML Model Registry",
+    "subtitle": "Models are never bundled in the app shell. They load lazily from Hugging Face Hub on first preset use and verify via SHA-256 into CacheStorage.",
+    "closeButton": "Close",
+    "phase2Note": "Interactive offline pre-download and cache clearing controls activate in Phase 2.",
+    "colModel": "Model",
+    "colRole": "Role",
+    "colInput": "Input Shape",
+    "colSize": "Approx. Size",
+    "colLicense": "License"
+  },
+  "footer": {
+    "privacy": "Zero server compute · Zero media uploads · MIT application source",
+    "diagnosticsLink": "Runtime Diagnostics",
+    "modelsLink": "Model Licenses"
+  }
+}

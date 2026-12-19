@@ -1,0 +1,213 @@
+@import "tailwindcss";
+
+/*
+ * Support manual <meta name="color-scheme"> override alongside system preference.
+ * When content="light dark", dark:* follows prefers-color-scheme: dark.
+ * When content="dark", dark:* is forced on; when content="light", dark:* is off.
+ */
+@custom-variant dark {
+  &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]) *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:has(> head > meta[name="color-scheme"][content="light dark"]) *) {
+      @slot;
+    }
+  }
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Raw light palette */
+  --raw-bg-canvas-light: #f8fafc;
+  --raw-bg-surface-light: #ffffff;
+  --raw-bg-elevated-light: #f1f5f9;
+  --raw-bg-subtle-light: #e2e8f0;
+  --raw-text-primary-light: #0f172a;
+  --raw-text-secondary-light: #334155;
+  --raw-text-muted-light: #64748b;
+  --raw-border-subtle-light: #e2e8f0;
+  --raw-border-strong-light: #cbd5e1;
+  --raw-accent-light: #0d9488;
+  --raw-accent-hover-light: #0f766e;
+  --raw-accent-soft-light: #ccfbf1;
+  --raw-accent-contrast-light: #ffffff;
+  --raw-status-ok-light: #047857;
+  --raw-status-ok-bg-light: #d1fae5;
+  --raw-status-warn-light: #b45309;
+  --raw-status-warn-bg-light: #fef3c7;
+  --raw-status-danger-light: #b91c1c;
+  --raw-status-danger-bg-light: #fee2e2;
+  --raw-scrollbar-track-light: #e2e8f0;
+  --raw-scrollbar-thumb-light: #64748b;
+
+  /* Raw dark palette */
+  --raw-bg-canvas-dark: #090d16;
+  --raw-bg-surface-dark: #111827;
+  --raw-bg-elevated-dark: #1a2334;
+  --raw-bg-subtle-dark: #253047;
+  --raw-text-primary-dark: #f1f5f9;
+  --raw-text-secondary-dark: #cbd5e1;
+  --raw-text-muted-dark: #94a3b8;
+  --raw-border-subtle-dark: #1e293b;
+  --raw-border-strong-dark: #334155;
+  --raw-accent-dark: #2dd4bf;
+  --raw-accent-hover-dark: #14b8a6;
+  --raw-accent-soft-dark: #134e4a;
+  --raw-accent-contrast-dark: #042f2e;
+  --raw-status-ok-dark: #34d399;
+  --raw-status-ok-bg-dark: #064e3b;
+  --raw-status-warn-dark: #fbbf24;
+  --raw-status-warn-bg-dark: #451a03;
+  --raw-status-danger-dark: #f87171;
+  --raw-status-danger-bg-dark: #450a0a;
+  --raw-scrollbar-track-dark: #111827;
+  --raw-scrollbar-thumb-dark: #475569;
+
+  /* Fallback defaults (for browsers without light-dark()) */
+  --bg-canvas: var(--raw-bg-canvas-light);
+  --bg-surface: var(--raw-bg-surface-light);
+  --bg-elevated: var(--raw-bg-elevated-light);
+  --bg-subtle: var(--raw-bg-subtle-light);
+  --text-primary: var(--raw-text-primary-light);
+  --text-secondary: var(--raw-text-secondary-light);
+  --text-muted: var(--raw-text-muted-light);
+  --border-subtle: var(--raw-border-subtle-light);
+  --border-strong: var(--raw-border-strong-light);
+  --accent: var(--raw-accent-light);
+  --accent-hover: var(--raw-accent-hover-light);
+  --accent-soft: var(--raw-accent-soft-light);
+  --accent-contrast: var(--raw-accent-contrast-light);
+  --status-ok: var(--raw-status-ok-light);
+  --status-ok-bg: var(--raw-status-ok-bg-light);
+  --status-warn: var(--raw-status-warn-light);
+  --status-warn-bg: var(--raw-status-warn-bg-light);
+  --status-danger: var(--raw-status-danger-light);
+  --status-danger-bg: var(--raw-status-danger-bg-light);
+  --scrollbar-track: var(--raw-scrollbar-track-light);
+  --scrollbar-thumb: var(--raw-scrollbar-thumb-light);
+
+  @media (prefers-color-scheme: dark) {
+    --bg-canvas: var(--raw-bg-canvas-dark);
+    --bg-surface: var(--raw-bg-surface-dark);
+    --bg-elevated: var(--raw-bg-elevated-dark);
+    --bg-subtle: var(--raw-bg-subtle-dark);
+    --text-primary: var(--raw-text-primary-dark);
+    --text-secondary: var(--raw-text-secondary-dark);
+    --text-muted: var(--raw-text-muted-dark);
+    --border-subtle: var(--raw-border-subtle-dark);
+    --border-strong: var(--raw-border-strong-dark);
+    --accent: var(--raw-accent-dark);
+    --accent-hover: var(--raw-accent-hover-dark);
+    --accent-soft: var(--raw-accent-soft-dark);
+    --accent-contrast: var(--raw-accent-contrast-dark);
+    --status-ok: var(--raw-status-ok-dark);
+    --status-ok-bg: var(--raw-status-ok-bg-dark);
+    --status-warn: var(--raw-status-warn-dark);
+    --status-warn-bg: var(--raw-status-warn-bg-dark);
+    --status-danger: var(--raw-status-danger-dark);
+    --status-danger-bg: var(--raw-status-danger-bg-dark);
+    --scrollbar-track: var(--raw-scrollbar-track-dark);
+    --scrollbar-thumb: var(--raw-scrollbar-thumb-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --bg-canvas: light-dark(var(--raw-bg-canvas-light), var(--raw-bg-canvas-dark));
+    --bg-surface: light-dark(var(--raw-bg-surface-light), var(--raw-bg-surface-dark));
+    --bg-elevated: light-dark(var(--raw-bg-elevated-light), var(--raw-bg-elevated-dark));
+    --bg-subtle: light-dark(var(--raw-bg-subtle-light), var(--raw-bg-subtle-dark));
+    --text-primary: light-dark(var(--raw-text-primary-light), var(--raw-text-primary-dark));
+    --text-secondary: light-dark(var(--raw-text-secondary-light), var(--raw-text-secondary-dark));
+    --text-muted: light-dark(var(--raw-text-muted-light), var(--raw-text-muted-dark));
+    --border-subtle: light-dark(var(--raw-border-subtle-light), var(--raw-border-subtle-dark));
+    --border-strong: light-dark(var(--raw-border-strong-light), var(--raw-border-strong-dark));
+    --accent: light-dark(var(--raw-accent-light), var(--raw-accent-dark));
+    --accent-hover: light-dark(var(--raw-accent-hover-light), var(--raw-accent-hover-dark));
+    --accent-soft: light-dark(var(--raw-accent-soft-light), var(--raw-accent-soft-dark));
+    --accent-contrast: light-dark(var(--raw-accent-contrast-light), var(--raw-accent-contrast-dark));
+    --status-ok: light-dark(var(--raw-status-ok-light), var(--raw-status-ok-dark));
+    --status-ok-bg: light-dark(var(--raw-status-ok-bg-light), var(--raw-status-ok-bg-dark));
+    --status-warn: light-dark(var(--raw-status-warn-light), var(--raw-status-warn-dark));
+    --status-warn-bg: light-dark(var(--raw-status-warn-bg-light), var(--raw-status-warn-bg-dark));
+    --status-danger: light-dark(var(--raw-status-danger-light), var(--raw-status-danger-dark));
+    --status-danger-bg: light-dark(var(--raw-status-danger-bg-light), var(--raw-status-danger-bg-dark));
+    --scrollbar-track: light-dark(var(--raw-scrollbar-track-light), var(--raw-scrollbar-track-dark));
+    --scrollbar-thumb: light-dark(var(--raw-scrollbar-thumb-light), var(--raw-scrollbar-thumb-dark));
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  accent-color: var(--accent);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-subtle: var(--bg-subtle);
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-contrast: var(--accent-contrast);
+  --color-status-ok: var(--status-ok);
+  --color-status-ok-bg: var(--status-ok-bg);
+  --color-status-warn: var(--status-warn);
+  --color-status-warn-bg: var(--status-warn-bg);
+  --color-status-danger: var(--status-danger);
+  --color-status-danger-bg: var(--status-danger-bg);
+}
+
+:where(a:any-link, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+dialog {
+  color: var(--text-primary);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  margin: auto;
+}
+
+dialog::backdrop {
+  background-color: rgb(2 6 23 / 0.72);
+  backdrop-filter: blur(4px);
+}
