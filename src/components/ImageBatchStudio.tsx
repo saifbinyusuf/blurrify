@@ -35,6 +35,10 @@ import {
 } from '../lib/imageExport';
 import { ACCEPT_IMAGE_STRING } from '../lib/media';
 import { NUDENET_CONFIGURABLE_CLASSES } from '../ml/detectors/nudenet';
+import {
+  SEGFORMER_AWRAH_CLASSES,
+  type SegFormerAwrahLabel,
+} from '../ml/detectors/segformerClothes';
 import { mlClient } from '../ml/mlClient';
 import { resolveBlurRegionsForFrame } from '../render/filterTracks';
 import { BlurCompositor } from '../render/webglBlur';
@@ -1046,26 +1050,63 @@ export function ImageBatchStudio({
               </fieldset>
             )}
 
-            {/* Female face toggle for NSFW mode */}
+            {/* Female face & pixel-accurate Modest Awrah masks for NSFW mode */}
             {scannedPreset === 'nsfw_awrah' && (
-              <label
-                htmlFor={`${baseId}-nsfw-face`}
-                className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-xs text-primary"
-              >
-                <input
-                  id={`${baseId}-nsfw-face`}
-                  type="checkbox"
-                  checked={renderConfig.blurFemaleFaceInNsfwMode}
-                  onChange={(e) =>
-                    setRenderConfig((prev) => ({
-                      ...prev,
-                      blurFemaleFaceInNsfwMode: e.target.checked,
-                    }))
-                  }
-                  className="size-4 rounded"
-                />
-                <span>{t('imageStudio.blurFemaleFaceLabel')}</span>
-              </label>
+              <div className="space-y-2">
+                <label
+                  htmlFor={`${baseId}-nsfw-face`}
+                  className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-xs text-primary"
+                >
+                  <input
+                    id={`${baseId}-nsfw-face`}
+                    type="checkbox"
+                    checked={renderConfig.blurFemaleFaceInNsfwMode}
+                    onChange={(e) =>
+                      setRenderConfig((prev) => ({
+                        ...prev,
+                        blurFemaleFaceInNsfwMode: e.target.checked,
+                      }))
+                    }
+                    className="size-4 rounded"
+                  />
+                  <span>{t('imageStudio.blurFemaleFaceLabel')}</span>
+                </label>
+
+                <fieldset className="space-y-1.5 rounded-lg border border-border-subtle bg-elevated/60 p-2.5">
+                  <legend className="px-1 text-[11px] font-semibold text-secondary">
+                    {t('imageStudio.pixelAwrahTitle')}
+                  </legend>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {SEGFORMER_AWRAH_CLASSES.map((cls: SegFormerAwrahLabel) => {
+                      const checked = (renderConfig.nsfwExtraClasses ?? []).includes(cls);
+                      const labelKey =
+                        cls === 'AWRAH_HAIR'
+                          ? 'imageStudio.pixelAwrahHair'
+                          : cls === 'AWRAH_ARMS'
+                            ? 'imageStudio.pixelAwrahArms'
+                            : cls === 'AWRAH_LEGS'
+                              ? 'imageStudio.pixelAwrahLegs'
+                              : 'imageStudio.pixelAwrahFace';
+                      return (
+                        <label
+                          key={cls}
+                          className="flex cursor-pointer items-center gap-2 rounded-md border border-border-subtle bg-surface px-2 py-1.5 text-[11px] font-medium text-primary"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              handleToggleExtraClass(cls, e.target.checked)
+                            }
+                            className="size-3.5 rounded"
+                          />
+                          <span>{t(labelKey)}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              </div>
             )}
 
             {/* Native Advanced Disclosure */}

@@ -3,7 +3,7 @@ import type {
   DetectionKeyframe,
   PersonTrack,
 } from '../types/pipeline';
-import { clamp01, computeIoU, type NormalizedBox } from './nms';
+import { clamp01, computeGIoU, computeIoU, type NormalizedBox } from './nms';
 
 export interface TrackerDetectionInput {
   kind: PersonTrack['kind'];
@@ -254,7 +254,7 @@ export class ByteTrackLite {
     this.lowScoreThreshold = options?.lowScoreThreshold ?? 0.18;
     this.stage1IoUThreshold = options?.stage1IoUThreshold ?? 0.2;
     this.stage2IoUThreshold = options?.stage2IoUThreshold ?? 0.15;
-    this.maxOcclusionSec = options?.maxOcclusionSec ?? 0.5;
+    this.maxOcclusionSec = options?.maxOcclusionSec ?? 1.2;
     this.velocitySmoothing = clamp01(options?.velocitySmoothing ?? 0.6);
     this.maxVelocityPerSec = options?.maxVelocityPerSec ?? 2.5;
     this.maxMaskSide = options?.maxMaskSide ?? 128;
@@ -401,6 +401,13 @@ export class ByteTrackLite {
           const iouPred = computeIoU(predBox, det.bbox);
           const iouLast = computeIoU(track.lastBbox, det.bbox);
           const effectiveIoU = Math.max(iouPred, 0.92 * iouLast);
+          const giou01 =
+            (Math.max(
+              computeGIoU(predBox, det.bbox),
+              computeGIoU(track.lastBbox, det.bbox) * 0.92,
+            ) +
+              1) *
+            0.5;
 
           const diag = Math.max(
             1e-4,
@@ -417,9 +424,10 @@ export class ByteTrackLite {
 
           if (
             effectiveIoU >= this.stage1IoUThreshold ||
-            (effectiveIoU >= 0.05 && prox >= 0.55)
+            (effectiveIoU >= 0.03 && prox >= 0.48) ||
+            (giou01 >= 0.42 && prox >= 0.62)
           ) {
-            return 0.75 * effectiveIoU + 0.25 * prox;
+            return 0.6 * effectiveIoU + 0.15 * giou01 + 0.25 * prox;
           }
           return 0;
         });
@@ -469,7 +477,23 @@ export class ByteTrackLite {
           const iouPred = computeIoU(predBox, det.bbox);
           const iouLast = computeIoU(track.lastBbox, det.bbox);
           const effectiveIoU = Math.max(iouPred, 0.92 * iouLast);
-          return effectiveIoU >= this.stage2IoUThreshold ? effectiveIoU : 0;
+          if (effectiveIoU >= this.stage2IoUThreshold) {
+            return effectiveIoU;
+          }
+          const giou01 = (computeGIoU(predBox, det.bbox) + 1) * 0.5;
+          const diag = Math.max(
+            1e-4,
+            Math.hypot(
+              Math.max(predBox[2], det.bbox[2]),
+              Math.max(predBox[3], det.bbox[3]),
+            ),
+          );
+          const dist = Math.hypot(
+            predBox[0] + predBox[2] / 2 - (det.bbox[0] + det.bbox[2] / 2),
+            predBox[1] + predBox[3] / 2 - (det.bbox[1] + det.bbox[3] / 2),
+          );
+          const prox = Math.max(0, 1 - dist / (diag * 1.5));
+          return giou01 >= 0.38 && prox >= 0.58 ? 0.5 * giou01 + 0.5 * prox : 0;
         });
       });
 

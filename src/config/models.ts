@@ -1,12 +1,18 @@
-import type { PresetMode, QualityTier } from '../types/pipeline';
+import type { ModelLicense, PresetMode, QualityTier } from '../types/pipeline';
 
 export type ModelId =
   | 'yunet-2023mar'
-  | 'gender-lite'
+  | 'scrfd-2.5g'
+  | 'scrfd-10g'
+  | 'fairface-q4'
+  | 'fairface-q8'
+  | 'mobileclip2-s0'
+  | 'mobileclip2-s2'
   | 'person-seg-lite'
   | 'person-seg-high'
   | 'nudenet-320n'
-  | 'nudenet-640m';
+  | 'nudenet-640m'
+  | 'segformer-clothes-q8';
 
 export interface ModelRegistryEntry {
   id: ModelId;
@@ -18,7 +24,7 @@ export interface ModelRegistryEntry {
   sha256: string;
   upstreamRepo: string;
   inputShape: string;
-  license: 'Apache-2.0' | 'MIT' | 'AGPL-3.0';
+  license: ModelLicense;
   preferWasm?: boolean;
   notes: string;
 }
@@ -27,7 +33,7 @@ export const MODEL_REGISTRY: Record<ModelId, ModelRegistryEntry> = {
   'yunet-2023mar': {
     id: 'yunet-2023mar',
     name: 'OpenCV Zoo YuNet (2023mar)',
-    role: 'Face Detection',
+    role: 'Face Detection (Fast)',
     fileName: 'face_detection_yunet_2023mar.onnx',
     url: 'https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx',
     approxBytes: 232_589,
@@ -35,20 +41,85 @@ export const MODEL_REGISTRY: Record<ModelId, ModelRegistryEntry> = {
     upstreamRepo: 'opencv/face_detection_yunet',
     inputShape: '640×640 BGR',
     license: 'MIT',
-    notes: 'Ultra-fast face detector handling small and angled faces.',
+    notes: 'Ultra-fast face detector for All Faces (Standard).',
   },
-  'gender-lite': {
-    id: 'gender-lite',
-    name: 'Adience GoogleNet Gender',
-    role: 'Gender Classification',
-    fileName: 'gender_googlenet.onnx',
-    url: 'https://huggingface.co/onnxmodelzoo/gender_googlenet/resolve/main/gender_googlenet.onnx',
-    approxBytes: 23_935_566,
-    sha256: 'af24a4eaa9eaf70913cc9a337a0387c86f11549cbd9bbc16bffeefcdcf88cbf4',
-    upstreamRepo: 'onnxmodelzoo/gender_googlenet',
-    inputShape: '224×224 BGR',
+  'scrfd-2.5g': {
+    id: 'scrfd-2.5g',
+    name: 'SCRFD 2.5G (BN + 5-pt Landmarks)',
+    role: 'Face Detection (Standard)',
+    fileName: 'scrfd_2.5g_bnkps.onnx',
+    url: 'https://huggingface.co/RuteNL/SCRFD-face-detection-ONNX/resolve/main/2.5g_bnkps.onnx',
+    approxBytes: 3_291_737,
+    sha256: '3f1ac54e769cb5fd76eda11ac3c088eed78d1f51a935a839d04d49b0e770219e',
+    upstreamRepo: 'deepinsight/insightface (via RuteNL/SCRFD-face-detection-ONNX)',
+    inputShape: '640×640 RGB',
+    license: 'Research-NC',
+    notes: 'Stronger recall on angled, occluded, and headscarf-framed faces with 5-point alignment.',
+  },
+  'scrfd-10g': {
+    id: 'scrfd-10g',
+    name: 'SCRFD 10G (BN + 5-pt Landmarks)',
+    role: 'Face Detection (High)',
+    fileName: 'scrfd_10g_bnkps.onnx',
+    url: 'https://huggingface.co/RuteNL/SCRFD-face-detection-ONNX/resolve/main/10g_bnkps.onnx',
+    approxBytes: 16_923_827,
+    sha256: '5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91',
+    upstreamRepo: 'deepinsight/insightface (via RuteNL/SCRFD-face-detection-ONNX)',
+    inputShape: '640×640 RGB',
+    license: 'Research-NC',
+    notes: 'High-accuracy face & landmark detector for motion blur, side profiles, and crowds.',
+  },
+  'fairface-q4': {
+    id: 'fairface-q4',
+    name: 'FairFace ViT Gender (Q4)',
+    role: 'Face Gender — Stream A (Standard)',
+    fileName: 'fairface_gender_q4.onnx',
+    url: 'https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX/resolve/main/onnx/model_q4.onnx',
+    approxBytes: 56_757_898,
+    sha256: 'd4f3a3e780b5c6ba4705697577027da1053a73bcec08d02f8bbc34359037c8ae',
+    upstreamRepo: 'dima806/fairface_gender_image_detection (onnx-community)',
+    inputShape: '224×224 RGB',
     license: 'Apache-2.0',
-    notes: 'Runs only on detected face crops for track-level consensus voting.',
+    notes: 'Demographically balanced ViT (~93.4% FairFace accuracy) run on tight aligned face crops.',
+  },
+  'fairface-q8': {
+    id: 'fairface-q8',
+    name: 'FairFace ViT Gender (Q8)',
+    role: 'Face Gender — Stream A (High)',
+    fileName: 'fairface_gender_q8.onnx',
+    url: 'https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX/resolve/main/onnx/model_quantized.onnx',
+    approxBytes: 87_333_629,
+    sha256: '66c7093cce058fa8722bb452255f63a31c1d507a69b0fc98cb8254a826cf4cf4',
+    upstreamRepo: 'dima806/fairface_gender_image_detection (onnx-community)',
+    inputShape: '224×224 RGB',
+    license: 'Apache-2.0',
+    notes: 'Higher-precision 8-bit ViT for diverse facial features and difficult lighting.',
+  },
+  'mobileclip2-s0': {
+    id: 'mobileclip2-s0',
+    name: 'MobileCLIP2-S0 Vision Encoder',
+    role: 'Hijab / Body Classifier & Re-ID (Standard)',
+    fileName: 'mobileclip2_s0_vision.onnx',
+    url: 'https://huggingface.co/plhery/mobileclip2-onnx/resolve/main/onnx/s0/vision_model.onnx',
+    approxBytes: 45_555_784,
+    sha256: '13d20ebfa8a8f63890eb2727fe4dc63009ff970f43e0f7d9d2ed999659f70c8a',
+    upstreamRepo: 'apple/MobileCLIP2-S0 (via plhery/mobileclip2-onnx)',
+    inputShape: '256×256 RGB',
+    license: 'Research-NC',
+    notes: 'Zero-shot hijab/headscarf/abaya recognition and same-shot track Re-ID (runs 3–5× per track).',
+  },
+  'mobileclip2-s2': {
+    id: 'mobileclip2-s2',
+    name: 'MobileCLIP2-S2 Vision Encoder',
+    role: 'Hijab / Body Classifier & Re-ID (High)',
+    fileName: 'mobileclip2_s2_vision.onnx',
+    url: 'https://huggingface.co/plhery/mobileclip2-onnx/resolve/main/onnx/s2/vision_model.onnx',
+    approxBytes: 143_044_797,
+    sha256: 'a841f72c5a5085748bbe271a1d5718aba877822a15cba865bdbd0d37036b849e',
+    upstreamRepo: 'apple/MobileCLIP2-S2 (via plhery/mobileclip2-onnx)',
+    inputShape: '256×256 RGB',
+    license: 'Research-NC',
+    notes: 'High-accuracy zero-shot modest-wear disambiguation and appearance Re-ID embeddings.',
   },
   'person-seg-lite': {
     id: 'person-seg-lite',
@@ -103,6 +174,19 @@ export const MODEL_REGISTRY: Record<ModelId, ModelRegistryEntry> = {
     license: 'AGPL-3.0',
     notes: 'Higher recall on distant or partially occluded subjects.',
   },
+  'segformer-clothes-q8': {
+    id: 'segformer-clothes-q8',
+    name: 'SegFormer-B2-Clothes (Q8)',
+    role: 'Pixel-Accurate Awrah Masks (Hair / Arms / Legs / Face)',
+    fileName: 'segformer_b2_clothes_q8.onnx',
+    url: 'https://huggingface.co/Xenova/segformer_b2_clothes/resolve/main/onnx/model_quantized.onnx',
+    approxBytes: 28_837_959,
+    sha256: '2b18fbdd196a7ee12702c2fceaa6f812fe70d1154573a43bd62667b9157ee48d',
+    upstreamRepo: 'mattmdjaga/segformer_b2_clothes (via Xenova)',
+    inputShape: '512×512 RGB',
+    license: 'MIT',
+    notes: '18-class semantic human parsing for crisp pixel-level Hair, Arms, Legs, and Face masks.',
+  },
 };
 
 export const MODEL_LIST: readonly ModelRegistryEntry[] = Object.values(MODEL_REGISTRY);
@@ -113,16 +197,17 @@ export const MODEL_LIST: readonly ModelRegistryEntry[] = Object.values(MODEL_REG
 export function getRequiredModelIds(preset: PresetMode, tier: QualityTier): ModelId[] {
   switch (preset) {
     case 'all_faces':
-      return ['yunet-2023mar'];
+      return [tier === 'high' ? 'scrfd-10g' : 'yunet-2023mar'];
     case 'nsfw_awrah':
-      return [tier === 'high' ? 'nudenet-640m' : 'nudenet-320n'];
+      return [
+        tier === 'high' ? 'nudenet-640m' : 'nudenet-320n',
+        'segformer-clothes-q8',
+      ];
     case 'women':
     case 'men':
-      return [
-        tier === 'high' ? 'person-seg-high' : 'person-seg-lite',
-        'yunet-2023mar',
-        'gender-lite',
-      ];
+      return tier === 'high'
+        ? ['person-seg-high', 'scrfd-10g', 'fairface-q8', 'mobileclip2-s2']
+        : ['person-seg-lite', 'scrfd-2.5g', 'fairface-q4', 'mobileclip2-s0'];
   }
 }
 
@@ -132,7 +217,7 @@ export function getRequiredModelIds(preset: PresetMode, tier: QualityTier): Mode
 export function getDefaultConfidenceThreshold(preset: PresetMode): number {
   switch (preset) {
     case 'all_faces':
-      return 0.6;
+      return 0.5;
     case 'women':
     case 'men':
       return 0.35;

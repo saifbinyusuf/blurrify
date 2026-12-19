@@ -1,18 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { decodeGenderLogits } from '../src/ml/detectors/gender';
+import { decodeFairFaceLogits } from '../src/ml/detectors/fairface';
+import {
+  l2NormalizeFloat32,
+  scoreMobileClip2Embedding,
+} from '../src/ml/detectors/mobileclip2';
 import {
   NUDENET_LABELS,
   decodeNudeNetOutputs,
 } from '../src/ml/detectors/nudenet';
 import { decodeRfDetrSegOutputs } from '../src/ml/detectors/rfDetrSeg';
+import { decodeScrfdOutputs } from '../src/ml/detectors/scrfd';
+import { decodeSegFormerClothesMasks } from '../src/ml/detectors/segformerClothes';
 import { decodeYuNetOutputs } from '../src/ml/detectors/yunet';
-import { buildPersonAndFaceTracks } from '../src/ml/imagePipeline';
 import {
+  computeEyeRollAngleRad,
+  cropAlignedFaceRgba,
+} from '../src/ml/faceAlign';
+import { buildPersonAndFaceTracks } from '../src/ml/imagePipeline';
+import { unionFaceBoxesIntoPersonDetection } from '../src/ml/maskUtils';
+import {
+  computeGIoU,
   computeIoU,
   float16BitsToFloat32,
   float32ToFloat16Bits,
   nonMaxSuppression,
 } from '../src/ml/nms';
+import promptData from '../src/ml/prompts/mobileclip2Prompts.json';
 import { resolveBlurRegionsForFrame } from '../src/render/filterTracks';
 import type { BlurRenderConfig, ScanResult } from '../src/types/pipeline';
 
@@ -32,6 +45,13 @@ describe('nms and float16 helpers', () => {
     expect(kept).toHaveLength(2);
     expect(kept[0].confidence).toBe(0.9);
     expect(kept[1].confidence).toBe(0.8);
+  });
+
+  it('computes GIoU accurately for overlapping and disjoint boxes', () => {
+    expect(computeGIoU([0.1, 0.1, 0.4, 0.4], [0.1, 0.1, 0.4, 0.4])).toBeCloseTo(1, 5);
+    const disjoint = computeGIoU([0, 0, 0.2, 0.2], [0.4, 0, 0.2, 0.2]);
+    expect(disjoint).toBeLessThan(0);
+    expect(disjoint).toBeGreaterThan(-1);
   });
 
   it('round-trips float32 <-> float16 bit patterns accurately', () => {
@@ -93,12 +113,160 @@ describe('decodeYuNetOutputs', () => {
   });
 });
 
-describe('decodeGenderLogits', () => {
-  it('classifies Male (index 0) and Female (index 1) from softmax probs and logits', () => {
-    expect(decodeGenderLogits([0.1, 0.9]).gender).toBe('female');
-    expect(decodeGenderLogits([0.85, 0.15]).gender).toBe('male');
-    expect(decodeGenderLogits([0.52, 0.48]).gender).toBe('unknown');
-    expect(decodeGenderLogits([-2.5, 2.5]).gender).toBe('female');
+describe('decodeFairFaceLogits', () => {
+  it('classifies Female (index 0) and Male (index 1) from softmax probs and logits', () => {
+    // CRITICAL: FairFace label order is inverted vs legacy GoogleNet!
+    expect(decodeFairFaceLogits([0.9, 0.1]).gender).toBe('female');
+    expect(decodeFairFaceLogits([0.15, 0.85]).gender).toBe('male');
+    expect(decodeFairFaceLogits([0.52, 0.48]).gender).toBe('unknown');
+    expect(decodeFairFaceLogits([2.5, -2.5]).gender).toBe('female');
+    expect(decodeFairFaceLogits([-2.5, 2.5]).gender).toBe('male');
+  });
+});
+
+describe('decodeScrfdOutputs', () => {
+  it('decodes both 3D named (2.5g) and 2D numeric (10g) SCRFD outputs with 5 landmarks', () => {
+    const rows8 = 80 * 80 * 2;
+    const rows16 = 40 * 40 * 2;
+    const rows32 = 20 * 20 * 2;
+
+    const s8 = new Float32Array(rows8);
+    const b8 = new Float32Array(rows8 * 4);
+    const k8 = new Float32Array(rows8 * 10);
+
+    // Cell (row=20, col=40), anchor 0 -> anchor=(320, 160)
+    const idx = (20 * 80 + 40) * 2;
+    s8[idx] = 0.92;
+    b8[idx * 4 + 0] = 5; // left = 40px
+    b8[idx * 4 + 1] = 6; // top = 48px
+    b8[idx * 4 + 2] = 5; // right = 40px
+    b8[idx * 4 + 3] = 6; // bottom = 48px
+    k8[idx * 10 + 0] = -2; // left eye x = 304
+    k8[idx * 10 + 1] = -1; // left eye y = 152
+    k8[idx * 10 + 2] = 2; // right eye x = 336
+    k8[idx * 10 + 3] = -1; // right eye y = 152
+
+    // 3D shape (2.5g style)
+    const faces3d = decodeScrfdOutputs(
+      [
+        { data: s8, dims: [1, rows8, 1] },
+        { data: b8, dims: [1, rows8, 4] },
+        { data: k8, dims: [1, rows8, 10] },
+        { data: new Float32Array(rows16), dims: [1, rows16, 1] },
+        { data: new Float32Array(rows32), dims: [1, rows32, 1] },
+      ],
+      { scaledW: 640, scaledH: 360, scoreThreshold: 0.5 },
+    );
+    expect(faces3d).toHaveLength(1);
+    expect(faces3d[0].confidence).toBeCloseTo(0.92, 4);
+    expect(faces3d[0].bbox[0]).toBeCloseTo(280 / 640, 3);
+    expect(faces3d[0].bbox[1]).toBeCloseTo(112 / 360, 3);
+    expect(faces3d[0].landmarks).toBeDefined();
+    expect(faces3d[0].landmarks![0]).toBeCloseTo(304 / 640, 3);
+
+    // 2D shape (10g style)
+    const faces2d = decodeScrfdOutputs(
+      [
+        { data: s8, dims: [rows8, 1] },
+        { data: b8, dims: [rows8, 4] },
+        { data: k8, dims: [rows8, 10] },
+      ],
+      { scaledW: 640, scaledH: 360, scoreThreshold: 0.5 },
+    );
+    expect(faces2d).toHaveLength(1);
+    expect(faces2d[0].landmarks![2]).toBeCloseTo(336 / 640, 3);
+  });
+});
+
+describe('faceAlign and unionFaceBoxesIntoPersonDetection', () => {
+  it('computes eye roll angle and returns aligned crops of exact target size', () => {
+    const angle = computeEyeRollAngleRad([0.4, 0.4, 0.6, 0.5], 200, 200);
+    expect(angle).toBeCloseTo(Math.atan2(20, 40), 4);
+
+    const img = {
+      width: 64,
+      height: 64,
+      data: new Uint8ClampedArray(64 * 64 * 4).fill(180),
+    };
+    const aligned = cropAlignedFaceRgba(
+      img,
+      [0.25, 0.25, 0.5, 0.5],
+      [0.35, 0.4, 0.65, 0.5, 0.5, 0.55, 0.4, 0.65, 0.6, 0.7],
+      32,
+      1.15,
+    );
+    expect(aligned).toHaveLength(32 * 32 * 4);
+  });
+
+  it('expands person bbox & mask upward when face extends above a head-clipped silhouette', () => {
+    const mask = {
+      width: 20,
+      height: 20,
+      alphaData: new Uint8Array(400).fill(255),
+    };
+    const merged = unionFaceBoxesIntoPersonDetection(
+      { bbox: [0.3, 0.35, 0.3, 0.55], mask },
+      [[0.38, 0.18, 0.14, 0.18]],
+      64,
+    );
+    expect(merged.bbox[1]).toBeLessThan(0.2);
+    expect(merged.mask).toBeDefined();
+    // Top-center pixel inside the expanded face ellipse should be fully opaque (255)
+    const topCenterX = Math.floor(merged.mask!.width / 2);
+    const topCenterY = Math.floor(merged.mask!.height * 0.12);
+    expect(merged.mask!.alphaData[topCenterY * merged.mask!.width + topCenterX]).toBe(255);
+  });
+});
+
+describe('scoreMobileClip2Embedding', () => {
+  it('detects hijabi female, unveiled female, and male headwear embeddings with accurate hijabProb', () => {
+    const hijabVec = l2NormalizeFloat32(promptData.variants.s0.female_hijab[0].embedding);
+    const hijabScore = scoreMobileClip2Embedding(hijabVec, 's0');
+    expect(hijabScore.gender).toBe('female');
+    expect(hijabScore.hijabProb).toBeGreaterThan(0.65);
+
+    const unveiledVec = l2NormalizeFloat32(promptData.variants.s0.female_general[0].embedding);
+    const unveiledScore = scoreMobileClip2Embedding(unveiledVec, 's0');
+    expect(unveiledScore.gender).toBe('female');
+    expect(unveiledScore.hijabProb).toBeLessThan(0.5);
+
+    const maleKufiVec = l2NormalizeFloat32(promptData.variants.s2.male_headwear[0].embedding);
+    const maleScore = scoreMobileClip2Embedding(maleKufiVec, 's2');
+    expect(maleScore.gender).toBe('male');
+    expect(maleScore.hijabProb).toBeLessThan(0.2);
+  });
+});
+
+describe('decodeSegFormerClothesMasks', () => {
+  it('extracts Hair, Arms, Legs, and Face CompactMasks from [1, 18, H, W] logits', () => {
+    const H = 16;
+    const W = 16;
+    const plane = H * W;
+    const logits = new Float32Array(18 * plane).fill(-2);
+
+    // Paint Background (0) default
+    for (let p = 0; p < plane; p += 1) logits[p] = 2;
+    // Paint Hair (2) top block (4x6 = 24 px)
+    for (let y = 1; y < 5; y += 1) {
+      for (let x = 5; x < 11; x += 1) logits[2 * plane + y * W + x] = 6;
+    }
+    // Paint Left-arm (14) & Right-arm (15)
+    for (let y = 6; y < 10; y += 1) {
+      logits[14 * plane + y * W + 3] = 6;
+      logits[15 * plane + y * W + 12] = 6;
+    }
+
+    const dets = decodeSegFormerClothesMasks({
+      logits,
+      dims: [1, 18, H, W],
+      minAreaRatio: 0.01,
+    });
+    const labels = dets.map((d) => d.regionLabel).sort();
+    expect(labels).toEqual(['AWRAH_ARMS', 'AWRAH_HAIR']);
+    const hair = dets.find((d) => d.regionLabel === 'AWRAH_HAIR')!;
+    expect(hair.mask.width).toBe(6);
+    expect(hair.mask.height).toBe(4);
+    expect(hair.mask.alphaData[0]).toBeGreaterThan(200);
   });
 });
 
@@ -310,5 +478,56 @@ describe('buildPersonAndFaceTracks & resolveBlurRegionsForFrame', () => {
         nsfwExtraClasses: ['FEET_EXPOSED'],
       }).map((r) => r.trackId),
     ).toEqual(['t1', 't2', 't3']);
+  });
+
+  it('controls SegFormer pixel-accurate Awrah classes via nsfwExtraClasses and strictness', () => {
+    const scan: ScanResult = {
+      mediaId: 'm3',
+      durationSec: 0,
+      width: 640,
+      height: 640,
+      fps: 0,
+      preset: 'nsfw_awrah',
+      tier: 'standard',
+      backend: 'webgpu',
+      sceneCutTimestampsSec: [],
+      tracks: [
+        {
+          trackId: 'hair-1',
+          kind: 'awrah_region',
+          consensusGender: 'unknown',
+          genderConfidence: 0.9,
+          startSec: 0,
+          endSec: 0,
+          override: 'auto',
+          keyframes: [{ timestampSec: 0, bbox: [0.3, 0.1, 0.2, 0.2], confidence: 0.9, regionLabel: 'AWRAH_HAIR' }],
+        },
+        {
+          trackId: 'face-1',
+          kind: 'awrah_region',
+          consensusGender: 'unknown',
+          genderConfidence: 0.9,
+          startSec: 0,
+          endSec: 0,
+          override: 'auto',
+          keyframes: [{ timestampSec: 0, bbox: [0.3, 0.2, 0.2, 0.2], confidence: 0.9, regionLabel: 'AWRAH_FACE' }],
+        },
+      ],
+    };
+
+    // Balanced with no extras: neither blurs automatically
+    expect(resolveBlurRegionsForFrame(scan, baseConfig)).toHaveLength(0);
+    // Toggling AWRAH_HAIR blurs hair only
+    expect(
+      resolveBlurRegionsForFrame(scan, { ...baseConfig, nsfwExtraClasses: ['AWRAH_HAIR'] }).map(
+        (r) => r.trackId,
+      ),
+    ).toEqual(['hair-1']);
+    // Strict mode enables AWRAH_HAIR/ARMS/LEGS automatically, keeping AWRAH_FACE explicit
+    expect(
+      resolveBlurRegionsForFrame(scan, { ...baseConfig, strictness: 'strict' }).map(
+        (r) => r.trackId,
+      ),
+    ).toEqual(['hair-1']);
   });
 });

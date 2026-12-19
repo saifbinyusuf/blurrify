@@ -17,6 +17,7 @@ interface ScanProgressProps {
   backend: ExecutionBackend;
   progress: WorkerProgressEvent | null;
   errorMessage: string | null;
+  autoConvert?: boolean;
   onCancel: () => void;
   onRetry: () => void;
   onBackToSettings: () => void;
@@ -29,6 +30,7 @@ export function ScanProgress({
   backend,
   progress,
   errorMessage,
+  autoConvert = false,
   onCancel,
   onRetry,
   onBackToSettings,
@@ -120,9 +122,16 @@ export function ScanProgress({
           </div>
         </div>
 
-        <span className="inline-flex shrink-0 items-center rounded-full border border-border-strong bg-elevated px-2.5 py-1 text-xs font-semibold text-accent">
-          {backendShort}
-        </span>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {autoConvert && (
+            <span className="inline-flex items-center rounded-full border border-accent/40 bg-accent-soft/40 px-2.5 py-1 text-xs font-semibold text-accent">
+              {t('videoScan.autoConvertBadge')}
+            </span>
+          )}
+          <span className="inline-flex items-center rounded-full border border-border-strong bg-elevated px-2.5 py-1 text-xs font-semibold text-accent">
+            {backendShort}
+          </span>
+        </div>
       </div>
 
       <div className="space-y-2">

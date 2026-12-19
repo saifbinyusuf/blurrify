@@ -20,9 +20,28 @@ import {
 export const YUNET_INPUT_SIZE = 640;
 export const YUNET_STRIDES = [8, 16, 32] as const;
 
+/**
+ * 5 normalized facial landmarks in canonical InsightFace order:
+ * [leftEyeX, leftEyeY, rightEyeX, rightEyeY, noseX, noseY,
+ *  leftMouthX, leftMouthY, rightMouthX, rightMouthY].
+ */
+export type FaceLandmarks5 = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
 export interface FaceDetection {
   bbox: NormalizedBox;
   confidence: number;
+  landmarks?: FaceLandmarks5;
 }
 
 export interface YuNetRawOutputs {

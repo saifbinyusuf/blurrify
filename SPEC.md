@@ -1,7 +1,7 @@
 # blurrify — Technical Specification & Build Plan
 
 > **Brand Name:** `blurrify` *(centrally configurable via `src/config/brand.ts`)*  
-> **Version:** 1.0 Specification  
+> **Version:** 1.1 Specification *(includes Phase 4.5 ML, Motion & Awrah Upgrade)*  
 > **Status:** Locked-in Architecture & Build Plan  
 > **License:** MIT *(application source code — see [Section 4.3](#43-licensing-analysis--compliance-strategy) for ML weight licensing)*
 
@@ -138,49 +138,60 @@ Models are never bundled inside the main JS build. Each preset downloads only wh
 
 | Preset Mode | Standard Tier *(Default)* | High Accuracy Tier *(Opt-In, WebGPU Recommended)* |
 | :--- | :--- | :--- |
-| **`Blur All Faces`** | YuNet (~0.35 MB) | YuNet (~0.35 MB) + higher sample rate |
-| **`Blur NSFW / Awrah Only`** | NudeNet v3 `320n` (~11 MB) | NudeNet v3 `640m` (~104 MB) |
-| **`Blur Women (Face + Body)`** | Person Seg Lite (~6–13 MB) + YuNet (~0.35 MB) + Gender Lite (~3–15 MB) | Person Seg High (~30–60 MB) + YuNet + Gender + NudeNet `640m` assist (optional) |
-| **`Blur Men (Face + Body)`** | Person Seg Lite (~6–13 MB) + YuNet (~0.35 MB) + Gender Lite (~3–15 MB) | Person Seg High (~30–60 MB) + YuNet + Gender |
+| **`Blur All Faces`** | YuNet (`~227 KB`) | SCRFD 10G (`~16 MB`) + higher sample rate |
+| **`Blur NSFW / Awrah Only`** | NudeNet v3 `320n` (`~11.6 MB`) + SegFormer-B2-Clothes Q8 (`~27.5 MB`) (`~39 MB` total) | NudeNet v3 `640m` (`~98.7 MB`) + SegFormer-B2-Clothes Q8 (`~27.5 MB`) (`~126 MB` total) |
+| **`Blur Women (Face + Body)`** | RF-DETR-Seg Nano Q8 (`~31.1 MB`) + SCRFD 2.5G (`~3.1 MB`) + FairFace ViT Q4 (`~54.1 MB`) + MobileCLIP2-S0 (`~43.4 MB`) (`~132 MB` total) | RF-DETR-Seg Medium FP16 (`~62.8 MB`) + SCRFD 10G (`~16.1 MB`) + FairFace ViT Q8 (`~83.3 MB`) + MobileCLIP2-S2 (`~136.4 MB`) (`~299 MB` total) |
+| **`Blur Men (Face + Body)`** | RF-DETR-Seg Nano Q8 (`~31.1 MB`) + SCRFD 2.5G (`~3.1 MB`) + FairFace ViT Q4 (`~54.1 MB`) + MobileCLIP2-S0 (`~43.4 MB`) (`~132 MB` total) | RF-DETR-Seg Medium FP16 (`~62.8 MB`) + SCRFD 10G (`~16.1 MB`) + FairFace ViT Q8 (`~83.3 MB`) + MobileCLIP2-S2 (`~136.4 MB`) (`~299 MB` total) |
 
-### 4.2 Candidate Model Registry
-| Role | Candidate Model (ONNX) | Approx Size | Input Shape | Upstream License | Notes |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Face Detection** | OpenCV Zoo `face_detection_yunet_2023mar.onnx` | ~350 KB | Dynamic / `640×640` | **Apache-2.0** | Ultra-fast, handles small & angled faces well. |
-| **Gender Classification** | Lightweight Face-Gender ONNX (`onnx-community/age-gender-prediction-ONNX` or FairFace MobileNetV3 export) | ~3–15 MB | `224×224` RGB | **Apache-2.0 / MIT** | Runs only on detected face crops, not whole frames. |
-| **Person Segmentation (Standard)** | `RF-DETR-Seg` Nano ONNX *(preferred)* or `YOLOv9-MIT` / MediaPipe Selfie Seg ONNX | ~6–15 MB | `384×384` or `512×512` | **Apache-2.0 / MIT** | Avoids Ultralytics YOLOv8/11 **AGPL-3.0** restriction. |
-| **Person Segmentation (High)** | `RF-DETR-Seg` Medium/Large ONNX | ~30–60 MB | `640×640` | **Apache-2.0** | Cleaner limb/hijab boundaries in crowds. |
-| **NSFW / Awrah (Standard)** | NudeNet v3 `320n.onnx` | ~11 MB | `320×320` | **AGPL-3.0** *(see 4.3)* | 18 granular anatomical/clothing classes. |
-| **NSFW / Awrah (High)** | NudeNet v3 `640m.onnx` | ~104 MB | `640×640` | **AGPL-3.0** *(see 4.3)* | Higher recall on distant/partially occluded subjects. |
+### 4.2 Verified 12-Model Registry
+| Model ID | Model (ONNX) | Role | Approx Size | Input Shape | Upstream License | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `yunet-2023mar` | OpenCV Zoo `face_detection_yunet_2023mar.onnx` | Face Detection (Fast) | `~227 KB` | `640×640` BGR | **MIT** | Ultra-fast face detector for `All Faces` (Standard). |
+| `scrfd-2.5g` | SCRFD 2.5G (`2.5g_bnkps.onnx`) | Face Detection (Standard) | `~3.1 MB` | `640×640` RGB | **Research-NC** *(see 4.3)* | Angled, occluded, and headscarf-framed faces with 5-pt landmarks. |
+| `scrfd-10g` | SCRFD 10G (`10g_bnkps.onnx`) | Face Detection (High) | `~16.1 MB` | `640×640` RGB | **Research-NC** *(see 4.3)* | High-accuracy face & landmark detector for motion blur and crowds. |
+| `fairface-q4` | FairFace ViT Gender (`model_q4.onnx`) | Face Gender — Stream A (Standard) | `~54.1 MB` | `224×224` RGB | **Apache-2.0** | Demographically balanced ViT (`0=Female, 1=Male`) on aligned face crops. |
+| `fairface-q8` | FairFace ViT Gender (`model_quantized.onnx`) | Face Gender — Stream A (High) | `~83.3 MB` | `224×224` RGB | **Apache-2.0** | Higher-precision 8-bit ViT for diverse faces and difficult lighting. |
+| `mobileclip2-s0` | MobileCLIP2-S0 Vision (`vision_model.onnx`) | Hijab / Body Classifier & Re-ID (Standard) | `~43.4 MB` | `256×256` RGB | **Research-NC** *(see 4.3)* | Zero-shot hijab/abaya recognition and same-shot Re-ID (3–5× per track). |
+| `mobileclip2-s2` | MobileCLIP2-S2 Vision (`vision_model.onnx`) | Hijab / Body Classifier & Re-ID (High) | `~136.4 MB` | `256×256` RGB | **Research-NC** *(see 4.3)* | High-accuracy modest-wear disambiguation and Re-ID embeddings. |
+| `person-seg-lite` | RF-DETR-Seg Nano Q8 (`model_q8.onnx`) | Person Segmentation (Standard) | `~31.1 MB` | `312×312` RGB | **Apache-2.0** | Dynamic-int8 silhouette segmentation (`preferWasm: true`). |
+| `person-seg-high` | RF-DETR-Seg Medium FP16 (`model_fp16.onnx`) | Person Segmentation (High) | `~62.8 MB` | `432×432` RGB | **Apache-2.0** | Cleaner limb and modest clothing boundaries in dense scenes. |
+| `nudenet-320n` | NudeNet v3 `320n.onnx` | NSFW / Awrah (Standard) | `~11.6 MB` | `320×320` RGB | **AGPL-3.0** *(see 4.3)* | 18 granular anatomical and clothing-state classes. |
+| `nudenet-640m` | NudeNet v3 `640m.onnx` | NSFW / Awrah (High) | `~98.7 MB` | `640×640` RGB | **AGPL-3.0** *(see 4.3)* | Higher recall on distant or partially occluded subjects. |
+| `segformer-clothes-q8` | SegFormer-B2-Clothes Q8 (`model_quantized.onnx`) | Pixel-Accurate Awrah Masks | `~27.5 MB` | `512×512` RGB | **MIT** | 18-class semantic human parsing (`Hair`, `Arms`, `Legs`, `Face`). |
 
 #### NudeNet v3 Granular Class Mapping (`Blur NSFW / Awrah Only`)
 - **Always Blur (Exposed Awrah):** `FEMALE_BREAST_EXPOSED`, `FEMALE_GENITALIA_EXPOSED`, `MALE_GENITALIA_EXPOSED`, `BUTTOCKS_EXPOSED`, `ANUS_EXPOSED`, `BELLY_EXPOSED`.
 - **Configurable Modesty Toggles:** `FEMALE_BREAST_COVERED`, `FEMALE_GENITALIA_COVERED`, `BUTTOCKS_COVERED`, `BELLY_COVERED`, `ARMPITS_EXPOSED`, `FEET_EXPOSED`, `FACE_FEMALE`, `MALE_BREAST_EXPOSED`.
 
+#### SegFormer-B2-Clothes Pixel-Accurate Awrah Classes
+- **Semantic Parsing Layers (toggleable instantaneously without re-scanning):** `AWRAH_HAIR`, `AWRAH_ARMS`, `AWRAH_LEGS`, `AWRAH_FACE`. On video, runs every 2nd sampled frame to keep Pass 1 fast.
+
 ### 4.3 Licensing Analysis & Compliance Strategy
 > [!IMPORTANT]
-> **Critical License Check:** The blurrify application codebase is **MIT**, and `YuNet` / `RF-DETR-Seg` / `MediaPipe` / Apache-2.0 gender models are permissively licensed. However, upstream **`notAI-tech/NudeNet` (v3)** and **Ultralytics YOLOv8/11** are licensed under **AGPL-3.0**.
+> **Model License Classes:** The blurrify application codebase is **MIT**, while the decoupled 12-model registry spans four upstream weight licenses:
+> - **`MIT`:** OpenCV Zoo `YuNet`, `SegFormer-B2-Clothes` Q8.
+> - **`Apache-2.0`:** `FairFace ViT` (Q4/Q8), `RF-DETR-Seg` (Nano Q8 / Medium FP16).
+> - **`AGPL-3.0`:** `notAI-tech/NudeNet` v3 (`320n` / `640m`).
+> - **`Research-NC` (Non-Commercial):** InsightFace `SCRFD` (`2.5G` / `10G`), Apple `MobileCLIP2` (`S0` / `S2`).
 >
-> **v1 Strategy (Pick One Clean Path Before Public Release):**
-> 1. **Decoupled Model Registry + Explicit Attribution (v1 Pragmatic Path):** Keep blurrify's MIT frontend code strictly decoupled from any specific weights via `models-manifest.json`, host weights on Hugging Face Hub with clear upstream `AGPL-3.0` / `Apache-2.0` attribution in the Model Manager, and note that if NudeNet v3 is tightly required as a core feature, licensing the whole combined web project under **AGPL-3.0** (or checking legal compatibility of client-side dynamic weight loading) avoids ambiguity.
-> 2. **100% Permissive Stack (v1.1 Target):** Fine-tune an **Apache-2.0** `RF-DETR` detector on modesty/awrah classes so every single code file and ONNX weight is **MIT / Apache-2.0**.
+> **Compliance Strategy:** `blurrify` is strictly non-commercial. Application code stays strictly decoupled from ML weights via lazy Hugging Face Hub downloads defined in `public/models-manifest.json`, and `ModelManagerDrawer` displays transparent per-model license badges (with amber badges for `Research-NC`/`CC-BY-NC-4.0` weights) and upstream attribution. If the project ever shifts to commercial distribution, replace `Research-NC` and `AGPL-3.0` weights with permissive (`MIT` / `Apache-2.0`) equivalents.
 
 ### 4.4 Model Integrity & Caching (`models-manifest.json`)
-Hosted in the public Hugging Face Hub model repository and fetched at startup (or read from Cache API when offline):
+Hosted in `public/models-manifest.json` (with offline manifest fallback in Cache API):
 ```json
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "models": {
     "yunet-2023mar": {
-      "url": "https://huggingface.co/<org>/blurrify-models/resolve/main/yunet_2023mar.onnx",
-      "bytes": 356000,
+      "url": "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx",
+      "bytes": 232589,
       "sha256": "<hex-digest>",
-      "license": "Apache-2.0"
+      "license": "MIT"
     }
   }
 }
 ```
-Every downloaded `.onnx` file is verified against its `sha256` checksum (using `crypto.subtle.digest`) before being persisted in Cache API (`models-v1`).
+Every downloaded `.onnx` file is verified against its `sha256` checksum (using `crypto.subtle.digest`) before being persisted in Cache API (`blurrify-models-v1`).
 
 ---
 
@@ -218,20 +229,17 @@ sequenceDiagram
 ```
 
 ### 5.1 Core Algorithms
-1. **Adaptive Frame Sampling & Scene-Cut Detection**
-   - Sample at `5–8 fps` (`Standard`) or `10–12 fps` (`High Accuracy`) so a 60 fps clip runs 5×–12× fewer inferences.
-   - Compute a fast `16×16` luminance histogram delta between consecutive decoded frames during Pass 1; if a hard scene cut exceeds a threshold, force an immediate extra ML sample on the new shot and break open active tracker associations across the cut.
-2. **ByteTrack-Lite Association & Mask Interpolation**
-   - Match person detections between sampled timestamps using IoU + linear centroid velocity prediction, tolerating short occlusions (e.g., up to `0.5s` gap).
-   - Store each sampled silhouette mask compactly (quantized `128×128` or `160×160` alpha crop inside the bounding box, RLE-compressed or `Uint8Array`) to keep `ScanResult` memory under ~10–30 MB even on 10-minute clips.
-   - During Preview & Pass 2, linearly interpolate bounding boxes between neighboring keyframes (`t0`, `t1`) and warp/translate the nearest/blended silhouette mask, applying morphological dilation (`maskPaddingPx`) to prevent edge bleed during fast motion.
-3. **Bidirectional Gender Consensus**
-   - Associate every `YuNet` face box inside the upper 45% of a person bounding box to that `trackId`.
-   - Accumulate weighted votes: `voteScore += (label === 'female' ? +1 : -1) * faceConf * sqrt(faceAreaRatio)`.
-   - After Pass 1 ends:
-     - `voteScore >= +T`: track is `female` across **all** its frames.
-     - `voteScore <= -T`: track is `male` across **all** its frames.
-     - `|voteScore| < T` or `0` face detections: track is `unknown` (controlled dynamically by `Balanced` vs `Strict`).
+1. **Motion-Adaptive Frame Sampling & Scene-Cut Detection**
+   - Dynamically ramp sampling rate via `spatialMad` (`4–12 fps` Standard / `6–16 fps` High) so static shots stay fast while moving subjects are sampled tightly.
+   - Compute a fast `16×16` BT.601 luminance histogram + spatial MAD delta between consecutive decoded frames during Pass 1 (with `spatialMad >= 0.08` flat-exposure guard); hard scene cuts force an immediate extra ML sample on the new shot and break active tracker associations across the cut.
+2. **ByteTrack-Lite GIoU Association, Headwear Mask Union & Anti-Ghosting Interpolation**
+   - Match person detections between sampled timestamps using two-stage Hungarian assignment with GIoU-assisted scoring and centroid velocity prediction, tolerating occlusions up to `1.2s`.
+   - Expand matched face boxes for headwear (`+22%` X, `+28%` top, `+16%` bottom) and union them directly into person `CompactMask`s before tracking.
+   - During Preview & Pass 2, interpolate bounding boxes and quantized (`<= 128px`) alpha masks between bracketing keyframes (`t0`, `t1`). On fast motion (`motionDelta > 0.012`), apply a union/envelope mask boost + `motionBoostPx` dynamic padding (up to `+16px`), composited with opaque-interior `smoothstep(0.16, 0.44, m)` shaders so moving faces never ghost or bleed.
+3. **Dual-Stream Modesty-Safe Gender Consensus & Same-Shot Re-ID**
+   - **Stream A (Face):** Run 2-stage `SCRFD` detection (full frame + native-resolution upper-body crop for up to 4 unmatched persons/frame) with 5-point eye-roll affine alignment (`1.15×` crop) feeding `FairFace ViT` (`0=Female, 1=Male`), matching faces inside `upperYRatio = 0.65` (`topToleranceRatio = 0.22`, `xToleranceRatio = 0.10`).
+   - **Stream B (Body / Hijab):** After Pass 1A finishes, unload frame-loop sessions (`RF-DETR-Seg`, `SCRFD`, `FairFace`) and run Phase 1B `MobileCLIP2` (`S0` / `S2`, precomputed L2-normalized text embeddings in `src/ml/prompts/mobileclip2Prompts.json`) over a bounded `TrackCropReservoir` (`<= 5` crops/track, `<= 24` tracks).
+   - **Fusion & Re-ID:** Apply asymmetric modesty-safe weighting (75% body / 25% face when `meanHijabProb >= 0.62`, body-only fallback when 0 faces), and propagate confident consensus votes across same-shot visual Re-ID matches (`cosine >= 0.82`, `gap <= 2.5s`, blocked across scene cuts).
 4. **Temporal Lead/Lag Padding**
    - Expand every blurred track's active `[startTimeSec, endTimeSec]` by `±temporalPaddingSec` (default `0.3s`, clamped at scene cuts and `[0, durationSec]`) so subjects are already blurred on frame 1 of an entrance/cut.
 
@@ -461,6 +469,7 @@ Multi-threaded WASM (`SharedArrayBuffer`) requires cross-origin isolation, while
 | **Phase 2: Model Cache & Image MVP** | `modelCache.ts` (HF Hub + SHA-256 + Cache API), `ml.worker.ts` (YuNet, Gender, Person Seg, NudeNet), WebGL2 blur compositor, single/batch Image Blur UI | All 4 presets blur test images in `<1s`, batch ZIP download works, zero console/tensor errors. |
 | **Phase 3: Pass 1 Video Scanner & Tracker** | Mediabunny demux + WebCodecs `VideoDecoder`, scene-cut detector, ByteTrack-lite tracker, bidirectional gender voting, temporal padding | Unit tests pass for tracker/voting/padding; 1-min 1080p clip scans cleanly with persistent `trackId`s. |
 | **Phase 4: Interactive Review Studio** | Scrubbable preview overlay via `requestVideoFrameCallback`, Track Override sidebar (`Auto`/`Blur`/`Unblur`), instant style controls, Auto-Convert fast path | Toggling style/strictness/overrides updates preview instantaneously without re-running ML. |
+| **Phase 4.5: Hijabi, Motion & Pixel-Accurate Awrah Upgrade** | `SCRFD` (`2.5G`/`10G`) + 5-pt alignment + 2-stage crop, `FairFace ViT` (`Q4`/`Q8`), `MobileCLIP2` (`S0`/`S2`) hijab-aware prompts + Re-ID, `SegFormer-B2-Clothes`, anti-ghosting motion interpolation & motion-adaptive sampling | Hijabi portraits & moving MP4s track cleanly with `Headwear` badge, zero ghosting, and zero-rescan `SegFormer` Awrah masks. |
 | **Phase 5: Pass 2 Video Export & Guardrails** | WebCodecs `VideoEncoder` codec ladder, Mediabunny MP4/WebM muxing, lossless audio passthrough + Mute toggle, mobile 720p downscale guardrail | 5-min 1080p export completes with flat RAM (`VideoFrame.close()` verified), audio stays synced, H.264/VP9 plays across players. |
 | **Phase 6: Offline Audit, Analytics & Launch** | Umami + CF Web Analytics hooks, Airplane-Mode E2E test, Cloudflare Pages deployment, README & MIT/Model license notices | DevTools confirms 0 network bytes during offline conversion; live URL deployed at `$0/mo`. |
 

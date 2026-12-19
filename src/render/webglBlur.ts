@@ -2,10 +2,41 @@ import type { BlurRenderConfig, CompactMask } from '../types/pipeline';
 import type { ActiveBlurRegion } from './filterTracks';
 
 export type CompositorCanvas = HTMLCanvasElement | OffscreenCanvas;
-export type CompositorSource = (ImageBitmap | HTMLCanvasElement | OffscreenCanvas | HTMLImageElement) & {
+export type CompositorSource =
+  | ImageBitmap
+  | HTMLCanvasElement
+  | OffscreenCanvas
+  | HTMLImageElement
+  | HTMLVideoElement;
+
+export interface CompositorDimensions {
   width: number;
   height: number;
-};
+}
+
+const EMPTY_MASK_PIXEL = new Uint8Array([0, 0, 0, 0]);
+
+/**
+ * Returns the intrinsic pixel dimensions of a supported drawable source.
+ */
+export function getSourceDimensions(source: CompositorSource): CompositorDimensions {
+  if (typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement) {
+    return {
+      width: source.videoWidth || 0,
+      height: source.videoHeight || 0,
+    };
+  }
+  if (typeof HTMLImageElement !== 'undefined' && source instanceof HTMLImageElement) {
+    return {
+      width: source.naturalWidth || source.width || 0,
+      height: source.naturalHeight || source.height || 0,
+    };
+  }
+  return {
+    width: source.width || 0,
+    height: source.height || 0,
+  };
+}
 
 type Any2DContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -71,6 +102,13 @@ void main() {
     return;
   }
 
+  // Smooth outer feather while making interior & moving-edge pixels 100% opaque blur
+  float opacity = smoothstep(0.16, 0.44, m);
+  if (opacity <= 0.002) {
+    fragColor = orig;
+    return;
+  }
+
   vec4 effectColor;
   if (u_style == 0) {
     effectColor = texture(u_blur, v_uv);
@@ -82,7 +120,7 @@ void main() {
     effectColor = vec4(0.03, 0.04, 0.06, orig.a);
   }
 
-  fragColor = mix(orig, effectColor, clamp(m, 0.0, 1.0));
+  fragColor = mix(orig, effectColor, opacity);
 }
 `;
 
@@ -183,6 +221,7 @@ function buildMaskCanvas(
   maskPaddingPx: number,
   auxMaskCanvas: CompositorCanvas,
   dilationCanvas: CompositorCanvas,
+  padScale = 1,
 ): void {
   if (target.width !== width) target.width = width;
   if (target.height !== height) target.height = height;
@@ -190,7 +229,7 @@ function buildMaskCanvas(
   if (!ctx) return;
   ctx.clearRect(0, 0, width, height);
 
-  const pad = Math.max(0, Math.min(40, maskPaddingPx));
+  const basePad = Math.max(0, Math.min(40, maskPaddingPx));
   const feather = Math.max(3, Math.round(Math.min(width, height) * 0.006));
 
   for (const region of regions) {
@@ -199,6 +238,9 @@ function buildMaskCanvas(
     const w = region.bbox[2] * width;
     const h = region.bbox[3] * height;
     if (w <= 0 || h <= 0) continue;
+
+    const motionBoost = Math.max(0, region.motionBoostPx ?? 0) * padScale;
+    const pad = Math.min(48, basePad + motionBoost);
 
     if (region.mask && region.mask.alphaData.length === region.mask.width * region.mask.height) {
       rasterizeCompactMaskToCanvas(region.mask, auxMaskCanvas);
@@ -295,9 +337,13 @@ export function renderBlurCanvas2D(
     effectCanvas: CompositorCanvas;
     pixelCanvas: CompositorCanvas;
   },
+  renderDimensions?: CompositorDimensions,
 ): void {
-  const width = source.width;
-  const height = source.height;
+  const sourceDims = getSourceDimensions(source);
+  if (sourceDims.width <= 0 || sourceDims.height <= 0) return;
+
+  const width = Math.max(1, Math.round(renderDimensions?.width ?? sourceDims.width));
+  const height = Math.max(1, Math.round(renderDimensions?.height ?? sourceDims.height));
   if (target.width !== width) target.width = width;
   if (target.height !== height) target.height = height;
 
@@ -308,6 +354,8 @@ export function renderBlurCanvas2D(
 
   if (regions.length === 0) return;
 
+  const padScale = height / Math.max(1, sourceDims.height);
+  const scaledPadPx = config.maskPaddingPx * padScale;
   const maskCanvas = scratch?.maskCanvas ?? createScratchCanvas(width, height);
   const auxMaskCanvas = scratch?.auxMaskCanvas ?? createScratchCanvas(16, 16);
   const dilationCanvas = scratch?.dilationCanvas ?? createScratchCanvas(width, height);
@@ -319,10 +367,30 @@ export function renderBlurCanvas2D(
     width,
     height,
     regions,
-    config.maskPaddingPx,
+    scaledPadPx,
     auxMaskCanvas,
     dilationCanvas,
+    padScale,
   );
+
+  // Mirror WebGL2 smoothstep(0.16, 0.44, a) interior opacity boost on Canvas 2D fallback
+  const mCtx = get2DContext(maskCanvas);
+  if (mCtx) {
+    const img = mCtx.getImageData(0, 0, width, height);
+    const data = img.data;
+    for (let i = 3; i < data.length; i += 4) {
+      const a = data[i] / 255;
+      if (a <= 0.16) {
+        data[i] = 0;
+      } else if (a >= 0.44) {
+        data[i] = 255;
+      } else {
+        const t = (a - 0.16) / (0.44 - 0.16);
+        data[i] = Math.round(t * t * (3 - 2 * t) * 255);
+      }
+    }
+    mCtx.putImageData(img, 0, 0);
+  }
 
   if (effectCanvas.width !== width) effectCanvas.width = width;
   if (effectCanvas.height !== height) effectCanvas.height = height;
@@ -554,15 +622,28 @@ export class BlurCompositor {
     source: CompositorSource,
     regions: readonly ActiveBlurRegion[],
     config: BlurRenderConfig,
+    renderDimensions?: CompositorDimensions,
   ): 'webgl2' | 'canvas2d' {
+    const sourceDims = getSourceDimensions(source);
+    if (sourceDims.width <= 0 || sourceDims.height <= 0) {
+      return this.useFallback2d || !this.glRes ? 'canvas2d' : 'webgl2';
+    }
+
     if (this.useFallback2d || !this.glRes) {
-      renderBlurCanvas2D(this.canvas, source, regions, config, {
-        maskCanvas: this.maskCanvas,
-        auxMaskCanvas: this.auxMaskCanvas,
-        dilationCanvas: this.dilationCanvas,
-        effectCanvas: this.effectCanvas,
-        pixelCanvas: this.pixelCanvas,
-      });
+      renderBlurCanvas2D(
+        this.canvas,
+        source,
+        regions,
+        config,
+        {
+          maskCanvas: this.maskCanvas,
+          auxMaskCanvas: this.auxMaskCanvas,
+          dilationCanvas: this.dilationCanvas,
+          effectCanvas: this.effectCanvas,
+          pixelCanvas: this.pixelCanvas,
+        },
+        renderDimensions,
+      );
       return 'canvas2d';
     }
 
@@ -571,11 +652,13 @@ export class BlurCompositor {
     if (gl.isContextLost()) {
       this.useFallback2d = true;
       this.glRes = null;
-      return this.render(source, regions, config);
+      return this.render(source, regions, config, renderDimensions);
     }
 
-    const width = source.width;
-    const height = source.height;
+    const width = Math.max(1, Math.round(renderDimensions?.width ?? sourceDims.width));
+    const height = Math.max(1, Math.round(renderDimensions?.height ?? sourceDims.height));
+    const padScale = height / Math.max(1, sourceDims.height);
+    const scaledPadPx = config.maskPaddingPx * padScale;
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
 
@@ -593,25 +676,39 @@ export class BlurCompositor {
         source as TexImageSource,
       );
 
-      buildMaskCanvas(
-        this.maskCanvas,
-        width,
-        height,
-        regions,
-        config.maskPaddingPx,
-        this.auxMaskCanvas,
-        this.dilationCanvas,
-      );
-
       gl.bindTexture(gl.TEXTURE_2D, res.maskTex);
-      gl.texImage2D(
-        gl.TEXTURE_2D,
-        0,
-        gl.RGBA,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        this.maskCanvas as TexImageSource,
-      );
+      if (regions.length === 0) {
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA,
+          1,
+          1,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          EMPTY_MASK_PIXEL,
+        );
+      } else {
+        buildMaskCanvas(
+          this.maskCanvas,
+          width,
+          height,
+          regions,
+          scaledPadPx,
+          this.auxMaskCanvas,
+          this.dilationCanvas,
+          padScale,
+        );
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          this.maskCanvas as TexImageSource,
+        );
+      }
 
       gl.bindVertexArray(res.vao);
       gl.viewport(0, 0, width, height);
@@ -688,13 +785,20 @@ export class BlurCompositor {
     } catch {
       this.useFallback2d = true;
       this.dispose();
-      renderBlurCanvas2D(this.canvas, source, regions, config, {
-        maskCanvas: this.maskCanvas,
-        auxMaskCanvas: this.auxMaskCanvas,
-        dilationCanvas: this.dilationCanvas,
-        effectCanvas: this.effectCanvas,
-        pixelCanvas: this.pixelCanvas,
-      });
+      renderBlurCanvas2D(
+        this.canvas,
+        source,
+        regions,
+        config,
+        {
+          maskCanvas: this.maskCanvas,
+          auxMaskCanvas: this.auxMaskCanvas,
+          dilationCanvas: this.dilationCanvas,
+          effectCanvas: this.effectCanvas,
+          pixelCanvas: this.pixelCanvas,
+        },
+        renderDimensions,
+      );
       return 'canvas2d';
     }
   }

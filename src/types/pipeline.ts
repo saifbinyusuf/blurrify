@@ -42,6 +42,8 @@ export interface PersonTrack {
   endSec: number;
   thumbnailDataUrl?: string; // Local memory only, never persisted or sent
   override: TrackOverride;
+  /** Optional indicator when dual-stream body/headwear classifier detects hijab/headscarf/abaya */
+  hijabDetected?: boolean;
   keyframes: DetectionKeyframe[];
 }
 
@@ -88,11 +90,18 @@ export type AppPhase =
   | 'error';
 export type MediaKind = 'video' | 'image';
 
+export type ModelLicense =
+  | 'Apache-2.0'
+  | 'MIT'
+  | 'AGPL-3.0'
+  | 'CC-BY-NC-4.0'
+  | 'Research-NC';
+
 export interface ModelManifestEntry {
   url: string;
   bytes: number;
   sha256: string;
-  license: 'Apache-2.0' | 'MIT' | 'AGPL-3.0';
+  license: ModelLicense;
 }
 
 export interface ModelManifest {
@@ -108,7 +117,7 @@ export interface ModelCacheEntryStatus {
   sha256: string | null;
   cachedAt: string | null;
   url: string;
-  license: 'Apache-2.0' | 'MIT' | 'AGPL-3.0';
+  license: ModelLicense;
 }
 
 export interface ModelCacheSummary {

@@ -11,14 +11,21 @@ import {
   validateDroppedFiles,
 } from '../lib/media';
 import { usePwa } from '../lib/usePwa';
+import {
+  buildVideoExportOptions,
+  createDefaultBlurRenderConfig,
+} from '../render/maskInterpolator';
 import { fetchModelManifest, getCacheStatus } from '../storage/modelCache';
 import type {
   AppPhase,
+  BlurRenderConfig,
   BrowserCapabilities,
+  ExportOptions,
   LoadedMediaFile,
   MediaKind,
   ModelCacheSummary,
   SessionConfig,
+  TrackOverride,
   VideoScanResult,
   WorkerProgressEvent,
 } from '../types/pipeline';
@@ -31,8 +38,11 @@ import { ImageBatchStudio } from '../components/ImageBatchStudio';
 import { MediaSummaryCard } from '../components/MediaSummaryCard';
 import { ModelManagerDrawer } from '../components/ModelManagerDrawer';
 import { PresetConfigurator } from '../components/PresetConfigurator';
+import {
+  ReviewStudio,
+  VideoExportHandoff,
+} from '../components/ReviewStudio';
 import { ScanProgress } from '../components/ScanProgress';
-import { VideoScanSummary } from '../components/VideoScanSummary';
 
 const DEFAULT_CONFIG: SessionConfig = {
   preset: 'women',
@@ -61,6 +71,13 @@ export function App() {
   const [videoScanResult, setVideoScanResult] =
     useState<VideoScanResult | null>(null);
   const [videoScanError, setVideoScanError] = useState<string | null>(null);
+  const [videoRenderConfig, setVideoRenderConfig] = useState<BlurRenderConfig>(
+    () => createDefaultBlurRenderConfig(DEFAULT_CONFIG),
+  );
+  const [pendingVideoExport, setPendingVideoExport] = useState<{
+    options: ExportOptions;
+    fromAutoConvert: boolean;
+  } | null>(null);
   const videoScanAbortRef = useRef<AbortController | null>(null);
 
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
@@ -144,7 +161,9 @@ export function App() {
     ) {
       document.title = t('app.titleVideoScan', { name: mediaFiles[0].name });
     } else if (phase === 'reviewing' && mediaKind === 'video') {
-      document.title = t('app.titleVideoSummary', { name: mediaFiles[0].name });
+      document.title = t('app.titleReviewStudio', { name: mediaFiles[0].name });
+    } else if (phase === 'exporting' && mediaKind === 'video') {
+      document.title = t('app.titleVideoExport', { name: mediaFiles[0].name });
     } else if (phase === 'reviewing' && mediaKind === 'image') {
       const label =
         mediaFiles.length === 1
@@ -178,6 +197,7 @@ export function App() {
     setVideoScanProgress(null);
     setVideoScanResult(null);
     setVideoScanError(null);
+    setPendingVideoExport(null);
   }, [revokeAllMedia]);
 
   const handleStartVideoScan = useCallback(async () => {
@@ -191,6 +211,9 @@ export function App() {
     setVideoScanError(null);
     setVideoScanResult(null);
     setVideoScanProgress(null);
+    setPendingVideoExport(null);
+    const initialRenderConfig = createDefaultBlurRenderConfig(config);
+    setVideoRenderConfig(initialRenderConfig);
     setPhase('scanning');
 
     try {
@@ -198,7 +221,7 @@ export function App() {
         mediaId: videoFile.id,
         preset: config.preset,
         tier: config.tier,
-        temporalPaddingSec: 0.3,
+        temporalPaddingSec: initialRenderConfig.temporalPaddingSec,
         signal: controller.signal,
         onProgress: (event) => {
           setVideoScanProgress(event);
@@ -213,7 +236,15 @@ export function App() {
       if (controller.signal.aborted) return;
 
       setVideoScanResult(result);
-      setPhase('reviewing');
+      if (config.autoConvert) {
+        setPendingVideoExport({
+          options: buildVideoExportOptions(initialRenderConfig, config),
+          fromAutoConvert: true,
+        });
+        setPhase('exporting');
+      } else {
+        setPhase('reviewing');
+      }
       void refreshModelCacheSummary();
 
       for (const m of result.modelsLoaded) {
@@ -249,7 +280,53 @@ export function App() {
         videoScanAbortRef.current = null;
       }
     }
-  }, [config.preset, config.tier, mediaFiles, mediaKind, refreshModelCacheSummary]);
+  }, [config, mediaFiles, mediaKind, refreshModelCacheSummary]);
+
+  const handleUpdateVideoTrackOverride = useCallback(
+    (trackId: string, override: TrackOverride) => {
+      setVideoScanResult((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          scanResult: {
+            ...prev.scanResult,
+            tracks: prev.scanResult.tracks.map((tr) =>
+              tr.trackId === trackId ? { ...tr, override } : tr,
+            ),
+          },
+        };
+      });
+    },
+    [],
+  );
+
+  const handleResetVideoTrackOverrides = useCallback(() => {
+    setVideoScanResult((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        scanResult: {
+          ...prev.scanResult,
+          tracks: prev.scanResult.tracks.map((tr) =>
+            tr.override === 'auto' ? tr : { ...tr, override: 'auto' },
+          ),
+        },
+      };
+    });
+  }, []);
+
+  const handleExportVideoFromReview = useCallback(() => {
+    if (!videoScanResult) return;
+    setPendingVideoExport({
+      options: buildVideoExportOptions(videoRenderConfig, config),
+      fromAutoConvert: false,
+    });
+    setPhase('exporting');
+  }, [videoScanResult, videoRenderConfig, config]);
+
+  const handleOpenReviewFromExport = useCallback(() => {
+    setPhase('reviewing');
+  }, []);
 
   const handleCancelVideoScan = useCallback(() => {
     videoScanAbortRef.current?.abort();
@@ -275,6 +352,7 @@ export function App() {
       setVideoScanProgress(null);
       setVideoScanResult(null);
       setVideoScanError(null);
+      setPendingVideoExport(null);
 
       const loaded = await Promise.all(
         incoming.map((f) => extractMediaMetadata(f, validation.kind)),
@@ -338,6 +416,7 @@ export function App() {
           setVideoScanProgress(null);
           setVideoScanResult(null);
           setVideoScanError(null);
+          setPendingVideoExport(null);
         }
         return remaining;
       });
@@ -431,6 +510,7 @@ export function App() {
               backend={activeBackend}
               progress={videoScanProgress}
               errorMessage={phase === 'error' ? videoScanError : null}
+              autoConvert={config.autoConvert}
               onCancel={handleCancelVideoScan}
               onRetry={() => {
                 void handleStartVideoScan();
@@ -445,12 +525,35 @@ export function App() {
             mediaKind === 'video' &&
             mediaFiles[0] &&
             videoScanResult ? (
-            <VideoScanSummary
+            <ReviewStudio
               videoFile={mediaFiles[0]}
               result={videoScanResult}
+              capabilities={capabilities}
+              sessionConfig={config}
+              renderConfig={videoRenderConfig}
+              onRenderConfigChange={setVideoRenderConfig}
+              onSessionConfigChange={setConfig}
+              onTrackOverride={handleUpdateVideoTrackOverride}
+              onResetOverrides={handleResetVideoTrackOverrides}
+              onExportVideo={handleExportVideoFromReview}
               onRescan={() => {
                 void handleStartVideoScan();
               }}
+              onBackToSettings={() => setPhase('configuring')}
+              onConvertAnother={handleResetHome}
+            />
+          ) : phase === 'exporting' &&
+            mediaKind === 'video' &&
+            mediaFiles[0] &&
+            videoScanResult &&
+            pendingVideoExport ? (
+            <VideoExportHandoff
+              videoFile={mediaFiles[0]}
+              result={videoScanResult}
+              exportOptions={pendingVideoExport.options}
+              fromAutoConvert={pendingVideoExport.fromAutoConvert}
+              capabilities={capabilities}
+              onOpenReview={handleOpenReviewFromExport}
               onBackToSettings={() => setPhase('configuring')}
               onConvertAnother={handleResetHome}
             />
@@ -490,7 +593,9 @@ export function App() {
                   <Play className="size-4 shrink-0" aria-hidden="true" />
                   <span>
                     {mediaKind === 'video'
-                      ? t('config.startButtonVideo')
+                      ? config.autoConvert
+                        ? t('config.startButtonVideoAutoConvert')
+                        : t('config.startButtonVideo')
                       : t('config.startButtonImages')}
                   </span>
                 </button>

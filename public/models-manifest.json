@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "models": {
     "yunet-2023mar": {
       "url": "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx",
@@ -7,11 +7,41 @@
       "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
       "license": "MIT"
     },
-    "gender-lite": {
-      "url": "https://huggingface.co/onnxmodelzoo/gender_googlenet/resolve/main/gender_googlenet.onnx",
-      "bytes": 23935566,
-      "sha256": "af24a4eaa9eaf70913cc9a337a0387c86f11549cbd9bbc16bffeefcdcf88cbf4",
+    "scrfd-2.5g": {
+      "url": "https://huggingface.co/RuteNL/SCRFD-face-detection-ONNX/resolve/main/2.5g_bnkps.onnx",
+      "bytes": 3291737,
+      "sha256": "3f1ac54e769cb5fd76eda11ac3c088eed78d1f51a935a839d04d49b0e770219e",
+      "license": "Research-NC"
+    },
+    "scrfd-10g": {
+      "url": "https://huggingface.co/RuteNL/SCRFD-face-detection-ONNX/resolve/main/10g_bnkps.onnx",
+      "bytes": 16923827,
+      "sha256": "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+      "license": "Research-NC"
+    },
+    "fairface-q4": {
+      "url": "https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX/resolve/main/onnx/model_q4.onnx",
+      "bytes": 56757898,
+      "sha256": "d4f3a3e780b5c6ba4705697577027da1053a73bcec08d02f8bbc34359037c8ae",
       "license": "Apache-2.0"
+    },
+    "fairface-q8": {
+      "url": "https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX/resolve/main/onnx/model_quantized.onnx",
+      "bytes": 87333629,
+      "sha256": "66c7093cce058fa8722bb452255f63a31c1d507a69b0fc98cb8254a826cf4cf4",
+      "license": "Apache-2.0"
+    },
+    "mobileclip2-s0": {
+      "url": "https://huggingface.co/plhery/mobileclip2-onnx/resolve/main/onnx/s0/vision_model.onnx",
+      "bytes": 45555784,
+      "sha256": "13d20ebfa8a8f63890eb2727fe4dc63009ff970f43e0f7d9d2ed999659f70c8a",
+      "license": "Research-NC"
+    },
+    "mobileclip2-s2": {
+      "url": "https://huggingface.co/plhery/mobileclip2-onnx/resolve/main/onnx/s2/vision_model.onnx",
+      "bytes": 143044797,
+      "sha256": "a841f72c5a5085748bbe271a1d5718aba877822a15cba865bdbd0d37036b849e",
+      "license": "Research-NC"
     },
     "person-seg-lite": {
       "url": "https://huggingface.co/Younicorn/rf-detr-seg-nano-ONNX/resolve/main/onnx/model_q8.onnx",
@@ -36,6 +66,12 @@
       "bytes": 103538690,
       "sha256": "5fd488c39acfb268efb4a92bce4fbc95967c059bd7ee1c01026fcaf81aec5c9e",
       "license": "AGPL-3.0"
+    },
+    "segformer-clothes-q8": {
+      "url": "https://huggingface.co/Xenova/segformer_b2_clothes/resolve/main/onnx/model_quantized.onnx",
+      "bytes": 28837959,
+      "sha256": "2b18fbdd196a7ee12702c2fceaa6f812fe70d1154573a43bd62667b9157ee48d",
+      "license": "MIT"
     }
   }
 }

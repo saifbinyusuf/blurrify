@@ -99,4 +99,20 @@ describe('AdaptiveFrameSampler', () => {
     expect(sampler.shouldSample(0.35, false)).toBe(false);
     expect(sampler.shouldSample(0.44, false)).toBe(true);
   });
+
+  it('ramps sampling rate up on high motion and down on static scenes', () => {
+    const sampler = new AdaptiveFrameSampler({
+      lowMotionFps: 4, // 0.25s
+      baseFps: 6, // 0.167s
+      highMotionFps: 16, // 0.0625s
+    });
+
+    expect(sampler.shouldSample(0, false, 0.01)).toBe(true);
+    // Static shot: 0.15s < 0.25s -> skip
+    expect(sampler.shouldSample(0.15, false, 0.01)).toBe(false);
+    // Fast motion spike: 0.15s >= 0.0625s -> sample immediately!
+    expect(sampler.shouldSample(0.15, false, 0.09)).toBe(true);
+    // Continued fast motion: 0.22s - 0.15s = 0.07s >= 0.0625s -> sample!
+    expect(sampler.shouldSample(0.22, false, 0.08)).toBe(true);
+  });
 });

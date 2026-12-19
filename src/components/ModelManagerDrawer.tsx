@@ -388,7 +388,9 @@ export function ModelManagerDrawer({
                         </p>
                         <span
                           className={`inline-block rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                            model.license === 'AGPL-3.0'
+                            model.license === 'AGPL-3.0' ||
+                            model.license === 'CC-BY-NC-4.0' ||
+                            model.license === 'Research-NC'
                               ? 'bg-status-warn-bg text-status-warn'
                               : 'bg-status-ok-bg text-status-ok'
                           }`}

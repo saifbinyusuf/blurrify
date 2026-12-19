@@ -340,6 +340,26 @@ export class OrtRuntimeManager {
     }
   }
 
+  async releaseSession(modelId: ModelId): Promise<void> {
+    const entry = this.sessions.get(modelId);
+    if (!entry) return;
+    this.sessions.delete(modelId);
+    await entry.session.release().catch(() => {});
+  }
+
+  async releaseUnusedSessions(keepIds: ReadonlySet<ModelId>): Promise<void> {
+    const toRelease: Array<Promise<void>> = [];
+    for (const [modelId, entry] of this.sessions.entries()) {
+      if (!keepIds.has(modelId)) {
+        this.sessions.delete(modelId);
+        toRelease.push(entry.session.release().catch(() => {}));
+      }
+    }
+    if (toRelease.length > 0) {
+      await Promise.all(toRelease);
+    }
+  }
+
   async disposeAll(): Promise<void> {
     const entries = Array.from(this.sessions.values());
     this.sessions.clear();

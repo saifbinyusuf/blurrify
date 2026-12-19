@@ -492,3 +492,20 @@ dialog.model-drawer {
     translate: 100cqi;
   }
 }
+
+/* Aspect-matched video preview stage so <video>, <canvas>, and hover box align 1:1 */
+.video-stage-frame {
+  --video-w: 16;
+  --video-h: 9;
+  position: relative;
+  aspect-ratio: var(--video-w) / var(--video-h);
+  inline-size: min(100%, calc(58dvh * var(--video-w) / var(--video-h)));
+  max-inline-size: 100%;
+  margin-inline: auto;
+  overflow: hidden;
+}
+
+/* Flip timeline density bars in RTL so they align with the RTL range slider */
+.timeline-density-svg:dir(rtl) {
+  transform: scaleX(-1);
+}

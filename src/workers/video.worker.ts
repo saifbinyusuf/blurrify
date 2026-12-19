@@ -10,6 +10,7 @@ import {
   SCENE_CUT_GRID_SIZE,
   SceneCutDetector,
   getAdaptiveSampleFps,
+  getMotionAdaptiveSampleRates,
 } from '../ml/sceneCut';
 import type {
   ExecutionBackend,
@@ -321,7 +322,12 @@ async function handleScanPass1(
     }
 
     const sceneCutDetector = new SceneCutDetector();
-    const sampler = new AdaptiveFrameSampler(sampleFps);
+    const sampler =
+      req.sampleFpsOverride !== undefined
+        ? new AdaptiveFrameSampler(req.sampleFpsOverride)
+        : new AdaptiveFrameSampler(
+            getMotionAdaptiveSampleRates(req.preset, req.tier, sourceFps),
+          );
     const sceneCutTimestampsSec: number[] = [];
 
     let decodedFrames = 0;
@@ -390,7 +396,13 @@ async function handleScanPass1(
             sceneCutTimestampsSec.push(timestampSec);
           }
 
-          if (sampler.shouldSample(timestampSec, cutEval.isSceneCut)) {
+          if (
+            sampler.shouldSample(
+              timestampSec,
+              cutEval.isSceneCut,
+              cutEval.spatialMad,
+            )
+          ) {
             drawRotatedVideoFrame(mlCtx, frame, mlW, mlH, rotation);
             const bitmap = mlCanvas.transferToImageBitmap();
             const seq = sampledFrames;
@@ -492,7 +504,7 @@ async function handleScanPass1(
 
     emitProgress(req.id, {
       phase: 'scanning',
-      percent: 100,
+      percent: req.preset === 'women' || req.preset === 'men' ? 94 : 100,
       processedFrames: decodedFrames,
       totalFrames: decodedFrames,
       detail: `${activeBackend} · ${sampledFrames} sampled · ${sceneCutTimestampsSec.length} cuts · ${latestTrackCount} tracks`,

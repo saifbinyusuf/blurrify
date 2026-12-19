@@ -22,6 +22,44 @@ export function getAdaptiveSampleFps(
   return target;
 }
 
+export interface AdaptiveSampleRates {
+  baseFps: number;
+  lowMotionFps: number;
+  highMotionFps: number;
+}
+
+/**
+ * Returns motion-adaptive sampling FPS bounds scaled to the active preset, tier,
+ * and source frame rate. Static shots slow down slightly to save compute while
+ * fast-motion segments ramp up to catch moving faces and headwear cleanly.
+ */
+export function getMotionAdaptiveSampleRates(
+  preset: PresetMode,
+  tier: QualityTier,
+  sourceFps?: number,
+): AdaptiveSampleRates {
+  const clamp = (fps: number) =>
+    sourceFps !== undefined && Number.isFinite(sourceFps) && sourceFps > 0
+      ? Math.min(fps, Math.max(1, sourceFps))
+      : fps;
+
+  if (tier === 'high') {
+    const base = preset === 'all_faces' ? 12 : 10;
+    return {
+      lowMotionFps: clamp(6),
+      baseFps: clamp(base),
+      highMotionFps: clamp(preset === 'all_faces' ? 18 : 16),
+    };
+  }
+
+  const base = preset === 'all_faces' ? 8 : preset === 'nsfw_awrah' ? 6 : 6;
+  return {
+    lowMotionFps: clamp(4),
+    baseFps: clamp(base),
+    highMotionFps: clamp(preset === 'all_faces' ? 14 : 12),
+  };
+}
+
 export interface LuminanceFeatures {
   luma: Uint8Array;
   histogram: Float32Array;
@@ -182,18 +220,42 @@ export class SceneCutDetector {
 }
 
 export class AdaptiveFrameSampler {
-  private readonly sampleIntervalSec: number;
+  private readonly baseIntervalSec: number;
+  private readonly lowMotionIntervalSec: number;
+  private readonly highMotionIntervalSec: number;
   private lastSampledTimestampSec: number | null = null;
 
-  constructor(sampleFps: number) {
-    this.sampleIntervalSec = 1 / Math.max(0.5, sampleFps);
+  constructor(sampleFpsOrRates: number | AdaptiveSampleRates) {
+    if (typeof sampleFpsOrRates === 'number') {
+      const iv = 1 / Math.max(0.5, sampleFpsOrRates);
+      this.baseIntervalSec = iv;
+      this.lowMotionIntervalSec = iv;
+      this.highMotionIntervalSec = iv;
+    } else {
+      this.baseIntervalSec = 1 / Math.max(0.5, sampleFpsOrRates.baseFps);
+      this.lowMotionIntervalSec = 1 / Math.max(0.5, sampleFpsOrRates.lowMotionFps);
+      this.highMotionIntervalSec = 1 / Math.max(0.5, sampleFpsOrRates.highMotionFps);
+    }
   }
 
-  shouldSample(timestampSec: number, isSceneCut: boolean): boolean {
+  shouldSample(
+    timestampSec: number,
+    isSceneCut: boolean,
+    spatialMad?: number,
+  ): boolean {
+    let intervalSec = this.baseIntervalSec;
+    if (spatialMad !== undefined && Number.isFinite(spatialMad)) {
+      if (spatialMad >= 0.06) {
+        intervalSec = this.highMotionIntervalSec;
+      } else if (spatialMad < 0.025) {
+        intervalSec = this.lowMotionIntervalSec;
+      }
+    }
+
     if (
       this.lastSampledTimestampSec === null ||
       isSceneCut ||
-      timestampSec - this.lastSampledTimestampSec >= this.sampleIntervalSec - 1e-4
+      timestampSec - this.lastSampledTimestampSec >= intervalSec - 1e-4
     ) {
       this.lastSampledTimestampSec = timestampSec;
       return true;

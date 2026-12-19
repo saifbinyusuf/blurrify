@@ -210,4 +210,21 @@ describe('ByteTrackLite', () => {
     expect(m1.find((x) => x.detectionIndex === 1)!.trackId).toBe(faceId0);
     expect(m1.find((x) => x.detectionIndex === 0)!.trackId).toBe(bellyId0);
   });
+
+  it('recovers tracks across up to 1.2s default occlusion and rapid GIoU jumps', () => {
+    const tracker = new ByteTrackLite();
+    const m0 = tracker.update(0.0, [
+      { kind: 'person', bbox: [0.1, 0.2, 0.2, 0.5], confidence: 0.9 },
+    ]);
+    const id = m0[0].trackId;
+
+    // Occluded for 0.9s (<= new 1.2s default)
+    tracker.update(0.4, []);
+    tracker.update(0.7, []);
+    const mRe = tracker.update(0.9, [
+      { kind: 'person', bbox: [0.14, 0.2, 0.2, 0.5], confidence: 0.85 },
+    ]);
+    expect(mRe[0].trackId).toBe(id);
+    expect(mRe[0].isNew).toBe(false);
+  });
 });

@@ -42,6 +42,57 @@ export function computeIoU(a: NormalizedBox, b: NormalizedBox): number {
   return union > 0 ? interArea / union : 0;
 }
 
+/**
+ * Computes Generalized IoU (GIoU) in [-1, 1] between two normalized boxes.
+ * Useful for tracker association when fast motion eliminates overlap.
+ */
+export function computeGIoU(a: NormalizedBox, b: NormalizedBox): number {
+  const ax1 = a[0];
+  const ay1 = a[1];
+  const ax2 = a[0] + Math.max(0, a[2]);
+  const ay2 = a[1] + Math.max(0, a[3]);
+
+  const bx1 = b[0];
+  const by1 = b[1];
+  const bx2 = b[0] + Math.max(0, b[2]);
+  const by2 = b[1] + Math.max(0, b[3]);
+
+  const interX1 = Math.max(ax1, bx1);
+  const interY1 = Math.max(ay1, by1);
+  const interX2 = Math.min(ax2, bx2);
+  const interY2 = Math.min(ay2, by2);
+
+  const interArea = Math.max(0, interX2 - interX1) * Math.max(0, interY2 - interY1);
+  const areaA = Math.max(0, ax2 - ax1) * Math.max(0, ay2 - ay1);
+  const areaB = Math.max(0, bx2 - bx1) * Math.max(0, by2 - by1);
+  const union = areaA + areaB - interArea;
+
+  const iou = union > 0 ? interArea / union : 0;
+
+  const encX1 = Math.min(ax1, bx1);
+  const encY1 = Math.min(ay1, by1);
+  const encX2 = Math.max(ax2, bx2);
+  const encY2 = Math.max(ay2, by2);
+  const encArea = Math.max(0, encX2 - encX1) * Math.max(0, encY2 - encY1);
+  if (encArea <= 0) return iou;
+
+  return iou - (encArea - union) / encArea;
+}
+
+/**
+ * Returns the tightest normalized bounding box enclosing both input boxes.
+ */
+export function unionNormalizedBoxes(
+  a: NormalizedBox,
+  b: NormalizedBox,
+): NormalizedBox {
+  const x1 = Math.min(a[0], b[0]);
+  const y1 = Math.min(a[1], b[1]);
+  const x2 = Math.max(a[0] + Math.max(0, a[2]), b[0] + Math.max(0, b[2]));
+  const y2 = Math.max(a[1] + Math.max(0, a[3]), b[1] + Math.max(0, b[3]));
+  return clampNormalizedBox(x1, y1, x2 - x1, y2 - y1);
+}
+
 export interface ScoredBox {
   bbox: NormalizedBox;
   confidence: number;

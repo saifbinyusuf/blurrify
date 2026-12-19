@@ -2,6 +2,7 @@ import {
   NUDENET_ALWAYS_BLUR_CLASSES,
   NUDENET_CONFIGURABLE_CLASSES,
 } from '../ml/detectors/nudenet';
+import { SEGFORMER_AWRAH_CLASSES } from '../ml/detectors/segformerClothes';
 import { isTrackActiveAtTimestamp } from '../ml/voting';
 import type {
   BlurRenderConfig,
@@ -10,8 +11,10 @@ import type {
   PresetMode,
   ScanResult,
 } from '../types/pipeline';
+import { interpolateTrackKeyframe } from './maskInterpolator';
 
 const CONFIGURABLE_SET: ReadonlySet<string> = new Set(NUDENET_CONFIGURABLE_CLASSES);
+const SEGFORMER_SET: ReadonlySet<string> = new Set(SEGFORMER_AWRAH_CLASSES);
 
 export interface ActiveBlurRegion {
   trackId: string;
@@ -20,6 +23,19 @@ export interface ActiveBlurRegion {
   confidence: number;
   mask?: CompactMask;
   regionLabel?: string;
+  motionBoostPx?: number;
+}
+
+/**
+ * Returns the maximum detection confidence observed across a track's keyframes.
+ */
+export function getTrackPeakConfidence(track: PersonTrack): number {
+  let maxConf = 0;
+  for (let i = 0; i < track.keyframes.length; i += 1) {
+    const c = track.keyframes[i].confidence;
+    if (c > maxConf) maxConf = c;
+  }
+  return maxConf;
 }
 
 /**
@@ -36,8 +52,7 @@ export function shouldBlurTrack(
   if (track.override === 'force_blur') return true;
   if (track.override === 'force_unblur') return false;
 
-  const conf =
-    keyframeConfidence ?? track.keyframes[0]?.confidence ?? 0;
+  const conf = keyframeConfidence ?? getTrackPeakConfidence(track);
   if (conf < renderConfig.confidenceThreshold) {
     return false;
   }
@@ -61,6 +76,9 @@ export function shouldBlurTrack(
       if (NUDENET_ALWAYS_BLUR_CLASSES.has(label)) return true;
       if (label === 'FACE_FEMALE') return renderConfig.blurFemaleFaceInNsfwMode;
       if (renderConfig.nsfwExtraClasses?.includes(label)) return true;
+      if (SEGFORMER_SET.has(label)) {
+        return renderConfig.strictness === 'strict' && label !== 'AWRAH_FACE';
+      }
       if (renderConfig.strictness === 'strict' && CONFIGURABLE_SET.has(label)) {
         return true;
       }
@@ -95,35 +113,33 @@ export function resolveBlurRegionsForFrame(
       continue;
     }
 
-    // Nearest keyframe lookup (Phase 4 adds linear interpolation across video keyframes)
-    let kf = track.keyframes[0];
-    if (track.keyframes.length > 1) {
-      let bestDist = Math.abs(kf.timestampSec - timestampSec);
-      for (let i = 1; i < track.keyframes.length; i += 1) {
-        const dist = Math.abs(track.keyframes[i].timestampSec - timestampSec);
-        if (dist < bestDist) {
-          bestDist = dist;
-          kf = track.keyframes[i];
-        }
-      }
-    }
+    const interpolated = interpolateTrackKeyframe(track, timestampSec);
+    if (!interpolated) continue;
+
+    // For video tracks, use peak track confidence so brief stage-2 confidence
+    // dips between sampled frames do not flicker blur on and off.
+    const gateConfidence =
+      scanResult.durationSec > 0
+        ? Math.max(interpolated.confidence, getTrackPeakConfidence(track))
+        : interpolated.confidence;
 
     if (
       shouldBlurTrack(
         track,
         scanResult.preset,
         renderConfig,
-        kf.confidence,
-        kf.regionLabel,
+        gateConfidence,
+        interpolated.regionLabel,
       )
     ) {
       regions.push({
         trackId: track.trackId,
         kind: track.kind,
-        bbox: kf.bbox,
-        confidence: kf.confidence,
-        mask: kf.mask,
-        regionLabel: kf.regionLabel,
+        bbox: interpolated.bbox,
+        confidence: interpolated.confidence,
+        mask: interpolated.mask,
+        regionLabel: interpolated.regionLabel,
+        motionBoostPx: interpolated.motionBoostPx,
       });
     }
   }

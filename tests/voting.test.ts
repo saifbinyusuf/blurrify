@@ -5,6 +5,8 @@ import {
   isTrackActiveAtTimestamp,
   matchFacesToPersons,
   mergeTemporalIntervals,
+  propagateSameShotReIdVotes,
+  resolveDualStreamGenderConsensus,
   resolveTrackGenderConsensus,
 } from '../src/ml/voting';
 import { resolveBlurRegionsForFrame } from '../src/render/filterTracks';
@@ -233,5 +235,94 @@ describe('temporal padding and scene-cut boundary clamping', () => {
       sceneCutTimestampsSec: [],
     };
     expect(resolveBlurRegionsForFrame(imageScan, cfg, 0)).toHaveLength(1);
+  });
+});
+
+describe('dual-stream modesty-safe consensus and same-shot Re-ID', () => {
+  it('protects hijabi tracks from noisy occluded male face votes via 75/25 weighting', () => {
+    const result = resolveDualStreamGenderConsensus(
+      [
+        {
+          timestampSec: 0.2,
+          gender: 'male',
+          faceConfidence: 0.55,
+          genderConfidence: 0.62,
+          faceAreaRatio: 0.01,
+        },
+      ],
+      [
+        {
+          timestampSec: 0.2,
+          gender: 'female',
+          confidence: 0.9,
+          femaleProb: 0.9,
+          maleProb: 0.1,
+          hijabProb: 0.85,
+          areaRatio: 0.12,
+        },
+        {
+          timestampSec: 1.0,
+          gender: 'female',
+          confidence: 0.92,
+          femaleProb: 0.92,
+          maleProb: 0.08,
+          hijabProb: 0.88,
+          areaRatio: 0.14,
+        },
+      ],
+    );
+    expect(result.consensusGender).toBe('female');
+    expect(result.hijabDetected).toBe(true);
+  });
+
+  it('resolves back-turned women with zero face detections using body stream alone', () => {
+    const result = resolveDualStreamGenderConsensus([], [
+      {
+        timestampSec: 0.5,
+        gender: 'female',
+        confidence: 0.88,
+        femaleProb: 0.88,
+        maleProb: 0.12,
+        hijabProb: 0.78,
+        areaRatio: 0.15,
+      },
+    ]);
+    expect(result.consensusGender).toBe('female');
+    expect(result.hijabDetected).toBe(true);
+  });
+
+  it('propagates votes across same-shot visual Re-ID gaps but blocks across scene cuts', () => {
+    const embA = new Float32Array([1, 0, 0, 0]);
+    const embB = new Float32Array([0.96, 0.28, 0, 0]); // cos ≈ 0.96
+
+    const femaleBody = {
+      timestampSec: 0.5,
+      gender: 'female' as const,
+      confidence: 0.9,
+      femaleProb: 0.9,
+      maleProb: 0.1,
+      hijabProb: 0.8,
+      areaRatio: 0.1,
+    };
+
+    const merged = propagateSameShotReIdVotes(
+      [
+        { trackId: 'p1', startSec: 0, endSec: 2, embedding: embA, faceVotes: [], bodyVotes: [femaleBody] },
+        { trackId: 'p2', startSec: 3.5, endSec: 5, embedding: embB, faceVotes: [], bodyVotes: [] },
+      ],
+      [],
+      { maxGapSec: 2.5, minSimilarity: 0.82 },
+    );
+    expect(merged.get('p2')?.bodyVotes).toHaveLength(1);
+
+    const blocked = propagateSameShotReIdVotes(
+      [
+        { trackId: 'p1', startSec: 0, endSec: 2, embedding: embA, faceVotes: [], bodyVotes: [femaleBody] },
+        { trackId: 'p2', startSec: 3.5, endSec: 5, embedding: embB, faceVotes: [], bodyVotes: [] },
+      ],
+      [2.8], // scene cut between p1 and p2
+      { maxGapSec: 2.5, minSimilarity: 0.82 },
+    );
+    expect(blocked.get('p2')?.bodyVotes).toHaveLength(0);
   });
 });

@@ -205,6 +205,91 @@ export function cropAndResizeRgba(
   return ctx.getImageData(0, 0, dstW, dstH).data;
 }
 
+/**
+ * Extracts a normalized ROI crop at native resolution (capped to maxLongSide)
+ * as an RgbaImage suitable for 2-stage face detection or semantic classification.
+ */
+export function extractSubRegionRgba(
+  source: FrameSource,
+  normalizedRoi: NormalizedBox,
+  maxLongSide = 640,
+): RgbaImage {
+  const { width: srcW, height: srcH } = getSourceDimensions(source);
+  const sx = Math.max(0, Math.min(srcW - 1, Math.floor(normalizedRoi[0] * srcW)));
+  const sy = Math.max(0, Math.min(srcH - 1, Math.floor(normalizedRoi[1] * srcH)));
+  const sw = Math.max(1, Math.min(srcW - sx, Math.ceil(normalizedRoi[2] * srcW)));
+  const sh = Math.max(1, Math.min(srcH - sy, Math.ceil(normalizedRoi[3] * srcH)));
+
+  const scale = Math.min(1, maxLongSide / Math.max(sw, sh));
+  const dw = Math.max(1, Math.round(sw * scale));
+  const dh = Math.max(1, Math.round(sh * scale));
+
+  if (isRgbaImage(source)) {
+    return {
+      data: bilinearSampleRegion(source, sx, sy, sw, sh, dw, dh),
+      width: dw,
+      height: dh,
+    };
+  }
+
+  const { ctx } = createCanvas2D(dw, dh);
+  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dw, dh);
+  return {
+    data: ctx.getImageData(0, 0, dw, dh).data,
+    width: dw,
+    height: dh,
+  };
+}
+
+/**
+ * Extracts an upper-body/headwear square-padded RGB crop (default upper 72% of
+ * person box, expanded 1.12× around top/sides so headscarf/abaya context stays
+ * intact) resized to dstSize×dstSize RGBA pixels for MobileCLIP2.
+ */
+export function cropPersonUpperBodyRgba(
+  source: FrameSource,
+  personBbox: NormalizedBox,
+  dstSize = 256,
+  options?: {
+    heightFraction?: number;
+    expandFactor?: number;
+  },
+): RgbaImage {
+  const heightFraction = options?.heightFraction ?? 0.72;
+  const expandFactor = options?.expandFactor ?? 1.12;
+  const { width: srcW, height: srcH } = getSourceDimensions(source);
+
+  const roiH = personBbox[3] * heightFraction;
+  const roiW = personBbox[2];
+  const cx = (personBbox[0] + roiW / 2) * srcW;
+  const cy = (personBbox[1] + roiH / 2) * srcH;
+  const side = Math.max(1, Math.max(roiW * srcW, roiH * srcH) * expandFactor);
+
+  // Bias upward slightly so headscarf crown & top of head are never clipped
+  const sx = Math.max(0, Math.min(srcW - 1, cx - side / 2));
+  const sy = Math.max(0, Math.min(srcH - 1, cy - side * 0.56));
+  const sw = Math.max(1, Math.min(srcW - sx, side));
+  const sh = Math.max(1, Math.min(srcH - sy, side));
+
+  if (isRgbaImage(source)) {
+    return {
+      data: bilinearSampleRegion(source, sx, sy, sw, sh, dstSize, dstSize),
+      width: dstSize,
+      height: dstSize,
+    };
+  }
+
+  const { ctx } = createCanvas2D(dstSize, dstSize);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, dstSize, dstSize);
+  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dstSize, dstSize);
+  return {
+    data: ctx.getImageData(0, 0, dstSize, dstSize).data,
+    width: dstSize,
+    height: dstSize,
+  };
+}
+
 export interface NchwConvertOptions {
   order: 'rgb' | 'bgr';
   scale?: number;
