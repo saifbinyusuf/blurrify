@@ -3,6 +3,7 @@ import type {
   ImageAnalysisResult,
   PresetMode,
   QualityTier,
+  StrictnessLevel,
   VideoScanResult,
   WorkerProgressEvent,
 } from '../types/pipeline';
@@ -177,6 +178,8 @@ class MlClient {
       preset: PresetMode;
       tier: QualityTier;
       temporalPaddingSec: number;
+      autoConvert?: boolean;
+      strictness?: StrictnessLevel;
       onProgress?: (event: WorkerProgressEvent) => void;
       signal?: AbortSignal;
     },
@@ -212,6 +215,8 @@ class MlClient {
           preset: options.preset,
           tier: options.tier,
           temporalPaddingSec: options.temporalPaddingSec,
+          autoConvert: options.autoConvert,
+          strictness: options.strictness,
           port,
         };
         worker.postMessage(message, [port]);

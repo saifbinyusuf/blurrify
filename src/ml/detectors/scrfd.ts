@@ -7,6 +7,7 @@ import {
   clamp01,
   clampNormalizedBox,
   nonMaxSuppression,
+  type NormalizedBox,
 } from '../nms';
 import {
   fitAndPadBottomRightRgba,
@@ -151,6 +152,7 @@ export async function detectFacesScrfd(
   source: FrameSource,
   modelId: Extract<ModelId, 'scrfd-2.5g' | 'scrfd-10g'>,
   options?: {
+    sourceRect?: NormalizedBox;
     scoreThreshold?: number;
     nmsThreshold?: number;
     onProgress?: (progress: ModelDownloadProgress) => void;
@@ -165,13 +167,20 @@ export async function detectFacesScrfd(
     source,
     SCRFD_INPUT_SIZE,
     SCRFD_INPUT_SIZE,
+    options?.sourceRect,
   );
   // InsightFace SCRFD uses RGB normalized by (x - 127.5) / 128.0
-  const nchw = rgbaToNchwFloat32(rgba, SCRFD_INPUT_SIZE, SCRFD_INPUT_SIZE, {
-    order: 'rgb',
-    scale: 1 / 128,
-    mean: [127.5 / 128, 127.5 / 128, 127.5 / 128],
-  });
+  const nchw = rgbaToNchwFloat32(
+    rgba,
+    SCRFD_INPUT_SIZE,
+    SCRFD_INPUT_SIZE,
+    {
+      order: 'rgb',
+      scale: 1 / 128,
+      mean: [127.5 / 128, 127.5 / 128, 127.5 / 128],
+    },
+    'scrfd_640',
+  );
 
   const { outputs, backend, fromCache } = await runtime.runSession(
     modelId,

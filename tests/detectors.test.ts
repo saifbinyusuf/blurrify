@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { decodeFairFaceLogits } from '../src/ml/detectors/fairface';
+import {
+  decodeFairFaceLogits,
+  decodeFairFaceLogitsBatch,
+} from '../src/ml/detectors/fairface';
 import {
   l2NormalizeFloat32,
   scoreMobileClip2Embedding,
@@ -25,6 +28,11 @@ import {
   float32ToFloat16Bits,
   nonMaxSuppression,
 } from '../src/ml/nms';
+import {
+  fitAndPadBottomRightRgba,
+  rgbaToNchwFloat32,
+  rgbaToNchwFloat32Into,
+} from '../src/ml/preprocess';
 import promptData from '../src/ml/prompts/mobileclip2Prompts.json';
 import { resolveBlurRegionsForFrame } from '../src/render/filterTracks';
 import type { BlurRenderConfig, ScanResult } from '../src/types/pipeline';
@@ -121,6 +129,12 @@ describe('decodeFairFaceLogits', () => {
     expect(decodeFairFaceLogits([0.52, 0.48]).gender).toBe('unknown');
     expect(decodeFairFaceLogits([2.5, -2.5]).gender).toBe('female');
     expect(decodeFairFaceLogits([-2.5, 2.5]).gender).toBe('male');
+
+    const batch = decodeFairFaceLogitsBatch(
+      new Float32Array([2.5, -2.5, -2.5, 2.5, 0.51, 0.49]),
+      3,
+    );
+    expect(batch.map((p) => p.gender)).toEqual(['female', 'male', 'unknown']);
   });
 });
 
@@ -215,6 +229,65 @@ describe('faceAlign and unionFaceBoxesIntoPersonDetection', () => {
     const topCenterX = Math.floor(merged.mask!.width / 2);
     const topCenterY = Math.floor(merged.mask!.height * 0.12);
     expect(merged.mask!.alphaData[topCenterY * merged.mask!.width + topCenterX]).toBe(255);
+  });
+
+  it('uses fast in-place face-box union when expanded face lies inside person bbox', () => {
+    const alphaData = new Uint8Array(40 * 40);
+    alphaData[39 * 40 + 39] = 123;
+    const merged = unionFaceBoxesIntoPersonDetection(
+      { bbox: [0.1, 0.1, 0.6, 0.8], mask: { width: 40, height: 40, alphaData } },
+      [[0.32, 0.2, 0.12, 0.14]],
+      128,
+    );
+    expect(merged.bbox).toEqual([0.1, 0.1, 0.6, 0.8]);
+    expect(merged.mask!.width).toBe(40);
+    expect(merged.mask!.height).toBe(40);
+    expect(merged.mask!.alphaData[39 * 40 + 39]).toBe(123);
+    expect(merged.mask!.alphaData[8 * 40 + 18]).toBe(255);
+  });
+
+  it('supports direct sourceRect cropping and LUT-accelerated batch NCHW conversion', () => {
+    const src = {
+      width: 16,
+      height: 16,
+      data: new Uint8ClampedArray(16 * 16 * 4),
+    };
+    for (let y = 0; y < 16; y += 1) {
+      for (let x = 0; x < 16; x += 1) {
+        const o = (y * 16 + x) * 4;
+        src.data[o] = x >= 8 ? 200 : 20;
+        src.data[o + 1] = 100;
+        src.data[o + 2] = 50;
+        src.data[o + 3] = 255;
+      }
+    }
+    const cropped = fitAndPadBottomRightRgba(src, 8, 8, [0.5, 0, 0.5, 1]);
+    expect(cropped.scaledW).toBe(4);
+    expect(cropped.scaledH).toBe(8);
+    expect(cropped.rgba[0]).toBe(200);
+
+    const nchwSingle = rgbaToNchwFloat32(cropped.rgba, 8, 8, {
+      order: 'rgb',
+      scale: 1 / 255,
+      mean: [0.5, 0.5, 0.5],
+      std: [0.5, 0.5, 0.5],
+    });
+    const batchBuf = new Float32Array(2 * 3 * 64);
+    rgbaToNchwFloat32Into(
+      cropped.rgba,
+      8,
+      8,
+      {
+        order: 'rgb',
+        scale: 1 / 255,
+        mean: [0.5, 0.5, 0.5],
+        std: [0.5, 0.5, 0.5],
+      },
+      batchBuf,
+      3 * 64,
+    );
+    expect(batchBuf[3 * 64]).toBeCloseTo(nchwSingle[0], 6);
+    expect(batchBuf[3 * 64 + 64]).toBeCloseTo(nchwSingle[64], 6);
   });
 });
 

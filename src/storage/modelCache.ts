@@ -9,6 +9,7 @@ import type {
 } from '../types/pipeline';
 
 export const MODEL_CACHE_NAME = BRAND.modelCacheName;
+export const ORT_RUNTIME_CACHE_NAME = 'blurrify-ort-runtime-v1';
 
 const HEADER_BYTES = 'X-Blurrify-Bytes';
 const HEADER_SHA256 = 'X-Blurrify-Sha256';
@@ -48,7 +49,7 @@ function buildFallbackManifest(): ModelManifest {
       license: entry.license,
     };
   }
-  return { version: '1.0.0', models };
+  return { version: '2.1.0', models };
 }
 
 function resolveEntryFromManifest(modelId: ModelId, manifest?: ModelManifest): ModelManifestEntry {
@@ -269,7 +270,7 @@ export async function loadModelBytes(
           percent: 100,
         });
         return {
-          bytes: buffer.slice(0),
+          bytes: buffer,
           fromCache: true,
           sha256: storedSha,
           totalBytes,
@@ -286,7 +287,7 @@ export async function loadModelBytes(
           percent: 100,
         });
         return {
-          bytes: buffer.slice(0),
+          bytes: buffer,
           fromCache: true,
           sha256: actualCachedSha,
           totalBytes: buffer.byteLength,
@@ -366,10 +367,9 @@ export async function loadModelBytes(
   const finalBytes = merged.byteLength;
   if (cache) {
     try {
-      const cacheCopy = merged.slice(0);
       await cache.put(
         entry.url,
-        new Response(cacheCopy, {
+        new Response(merged as unknown as BodyInit, {
           status: 200,
           headers: {
             'Content-Type': 'application/octet-stream',
@@ -393,8 +393,16 @@ export async function loadModelBytes(
     percent: 100,
   });
 
+  const outBuffer =
+    merged.byteOffset === 0 && merged.byteLength === merged.buffer.byteLength
+      ? (merged.buffer as ArrayBuffer)
+      : (merged.buffer.slice(
+          merged.byteOffset,
+          merged.byteOffset + merged.byteLength,
+        ) as ArrayBuffer);
+
   return {
-    bytes: merged.buffer.slice(merged.byteOffset, merged.byteOffset + merged.byteLength) as ArrayBuffer,
+    bytes: outBuffer,
     fromCache: false,
     sha256: actualSha,
     totalBytes: finalBytes,
@@ -488,25 +496,66 @@ export async function clearModelCache(): Promise<void> {
 }
 
 /**
- * Best-effort warm-up of the active browser's ONNX Runtime JS/WASM pair so the
- * service worker runtime cache is primed for offline airplane mode.
+ * Mirrors OrtRuntimeManager's JSPI + WebGPU probe so offline cache priming
+ * fetches the exact WASM/MJS runtime pair this browser will execute.
  */
-export async function warmOrtRuntimeCache(signal?: AbortSignal): Promise<void> {
-  if (typeof globalThis.fetch !== 'function') return;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-
+export async function detectPreferredOrtVariant(): Promise<'jspi' | 'wasm'> {
   const supportsJspi =
     typeof WebAssembly === 'object' &&
     'Suspending' in WebAssembly &&
     'promising' in WebAssembly;
-  const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
+  if (!supportsJspi) return 'wasm';
 
-  const base = supportsJspi && hasWebGpu ? 'ort-wasm-simd-threaded.jspi' : 'ort-wasm-simd-threaded';
+  const gpu =
+    typeof navigator !== 'undefined' && 'gpu' in navigator
+      ? (navigator as Navigator & { gpu?: GPU }).gpu
+      : undefined;
+  if (!gpu || typeof gpu.requestAdapter !== 'function') return 'wasm';
+
+  try {
+    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
+    return adapter ? 'jspi' : 'wasm';
+  } catch {
+    return 'wasm';
+  }
+}
+
+/**
+ * Best-effort warm-up of the active browser's ONNX Runtime JS/WASM pair so
+ * CacheStorage (`blurrify-ort-runtime-v1`) is primed for offline airplane mode,
+ * even on a first visit before the service worker controls the page.
+ */
+export async function warmOrtRuntimeCache(
+  signal?: AbortSignal,
+  variant?: 'jspi' | 'wasm',
+): Promise<void> {
+  if (typeof globalThis.fetch !== 'function') return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (!hasCacheApi()) return;
+
+  const resolvedVariant = variant ?? (await detectPreferredOrtVariant());
+  const base =
+    resolvedVariant === 'jspi'
+      ? 'ort-wasm-simd-threaded.jspi'
+      : 'ort-wasm-simd-threaded';
   const urls = [`/ort/${base}.mjs`, `/ort/${base}.wasm`];
+
+  let cache: Cache;
+  try {
+    cache = await globalThis.caches.open(ORT_RUNTIME_CACHE_NAME);
+  } catch {
+    return;
+  }
 
   for (const relUrl of urls) {
     try {
-      await fetch(relUrl, { signal, credentials: 'same-origin' });
+      const fullUrl = new URL(relUrl, resolveOrigin()).href;
+      const existing = await cache.match(fullUrl);
+      if (existing) continue;
+      const response = await fetch(relUrl, { signal, credentials: 'same-origin' });
+      if (response.ok) {
+        await cache.put(fullUrl, response.clone());
+      }
     } catch {
       // Best-effort offline priming only
     }

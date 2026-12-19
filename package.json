@@ -10,7 +10,9 @@
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "verify:pages": "node scripts/verify-pages-bundle.mjs",
+    "deploy:pages": "npm run build && npm run verify:pages && npx wrangler pages deploy dist --project-name blurrify"
   },
   "dependencies": {
     "fflate": "^0.8.4",

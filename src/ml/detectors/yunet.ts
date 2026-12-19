@@ -140,10 +140,16 @@ export async function detectFacesYuNet(
     YUNET_INPUT_SIZE,
   );
   // OpenCV YuNet expects raw 0..255 BGR NCHW float32 input
-  const nchw = rgbaToNchwFloat32(rgba, YUNET_INPUT_SIZE, YUNET_INPUT_SIZE, {
-    order: 'bgr',
-    scale: 1,
-  });
+  const nchw = rgbaToNchwFloat32(
+    rgba,
+    YUNET_INPUT_SIZE,
+    YUNET_INPUT_SIZE,
+    {
+      order: 'bgr',
+      scale: 1,
+    },
+    'yunet_640',
+  );
 
   const { outputs, backend, fromCache } = await runtime.runSession(
     'yunet-2023mar',

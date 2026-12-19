@@ -9,6 +9,7 @@ import type {
   PresetMode,
   QualityTier,
   ScanResult,
+  StrictnessLevel,
   TrackGender,
   VideoScanResult,
   WorkerProgressEvent,
@@ -17,11 +18,13 @@ import type {
   MlToVideoMessage,
   VideoToMlMessage,
 } from '../types/videoWorker';
-import { classifyFaceGenderFairFace } from '../ml/detectors/fairface';
+import {
+  classifyFaceGendersFairFaceBatch,
+  type FairFaceCropTarget,
+} from '../ml/detectors/fairface';
 import {
   MOBILECLIP2_INPUT_SIZE,
-  classifyPersonBodyMobileClip2,
-  classifyUpperBodyCropMobileClip2,
+  classifyUpperBodyCropsMobileClip2Batch,
   l2NormalizeFloat32,
   type MobileClip2ScoreResult,
 } from '../ml/detectors/mobileclip2';
@@ -41,17 +44,23 @@ import {
   type FaceWithGender,
 } from '../ml/imagePipeline';
 import { unionFaceBoxesIntoPersonDetection } from '../ml/maskUtils';
-import { clamp01, clampNormalizedBox, nonMaxSuppression } from '../ml/nms';
+import {
+  clamp01,
+  clampNormalizedBox,
+  computeIoU,
+  nonMaxSuppression,
+  type NormalizedBox,
+} from '../ml/nms';
 import {
   createCropThumbnailDataUrl,
   cropPersonUpperBodyRgba,
-  extractSubRegionRgba,
   type RgbaImage,
 } from '../ml/preprocess';
 import { OrtRuntimeManager } from '../ml/runtime';
 import { ByteTrackLite, type TrackerDetectionInput } from '../ml/tracker';
 import {
   applyTemporalPaddingToTracks,
+  computeGenderVoteWeight,
   matchFacesToPersons,
   propagateSameShotReIdVotes,
   resolveDualStreamGenderConsensus,
@@ -83,6 +92,8 @@ export type MlWorkerRequest =
       preset: PresetMode;
       tier: QualityTier;
       temporalPaddingSec: number;
+      autoConvert?: boolean;
+      strictness?: StrictnessLevel;
       port: MessagePort;
     }
   | {
@@ -144,6 +155,29 @@ const MIN_CROP_SPACING_SEC = 0.6;
 const MAX_TWO_STAGE_ROIS_PER_FRAME = 4;
 const MAX_GENDER_FACES_PER_FRAME = 16;
 const MAX_IMAGE_BODY_CLIPS = 12;
+
+// Consensus-locked FairFace ViT throttling constants (modesty-safe with periodic drift checks)
+const FAIRFACE_LOCK_MIN_VOTES = 12;
+const FAIRFACE_LOCK_MIN_WEIGHT = 0.8;
+const FAIRFACE_LOCK_MIN_AGREEMENT = 0.95;
+const FAIRFACE_DRIFT_CHECK_INTERVAL_SEC = 1.5;
+
+// Back-turned 2-stage SCRFD throttle constants
+const TWO_STAGE_MISS_STREAK_THRESHOLD = 3;
+const TWO_STAGE_THROTTLE_PERIOD = 4;
+
+interface TrackVoteRunningState {
+  voteCount: number;
+  femaleWeight: number;
+  maleWeight: number;
+  lastVoteSec: number;
+  lastMaxFaceArea: number;
+}
+
+interface BackTurnedThrottleState {
+  missStreak: number;
+  skipCounter: number;
+}
 
 interface TrackCropSample {
   timestampSec: number;
@@ -256,6 +290,23 @@ function isAbortError(err: unknown): boolean {
   );
 }
 
+function shouldClassifyTrackFace(
+  state: TrackVoteRunningState | undefined,
+  timestampSec: number,
+  faceArea: number,
+): boolean {
+  if (!state) return true;
+  if (state.voteCount < FAIRFACE_LOCK_MIN_VOTES) return true;
+  const totalW = state.femaleWeight + state.maleWeight;
+  if (totalW < FAIRFACE_LOCK_MIN_WEIGHT) return true;
+  const agreement = Math.max(state.femaleWeight, state.maleWeight) / totalW;
+  if (agreement < FAIRFACE_LOCK_MIN_AGREEMENT) return true;
+  // Periodic drift sanity check + immediate re-check when a much closer/clearer view appears
+  if (timestampSec - state.lastVoteSec >= FAIRFACE_DRIFT_CHECK_INTERVAL_SEC) return true;
+  if (faceArea > state.lastMaxFaceArea * 1.6) return true;
+  return false;
+}
+
 function projectFaceFromRoi(
   face: FaceDetection,
   roi: [number, number, number, number],
@@ -287,8 +338,9 @@ function projectFaceFromRoi(
 
 /**
  * Runs SCRFD face detection on the full frame, then performs a 2-stage
- * native-resolution crop pass on the upper 62% of up to 4 unmatched person
- * boxes so small, profile, motion-blurred, or hijab-framed faces are caught.
+ * single-pass hardware ROI crop on the upper 62% of up to 4 unmatched person
+ * boxes so small, profile, motion-blurred, or hijab-framed faces are caught
+ * without double-resampling in JS.
  */
 async function detectFacesWithTwoStageCrop(
   bitmap: ImageBitmap,
@@ -296,23 +348,43 @@ async function detectFacesWithTwoStageCrop(
   scrfdModelId: 'scrfd-2.5g' | 'scrfd-10g',
   signal: AbortSignal,
   scoreThreshold = 0.35,
-): Promise<FaceDetection[]> {
+  skipPersonIndices?: ReadonlySet<number>,
+): Promise<{
+  faces: FaceDetection[];
+  twoStageAttemptedPersonIndices: number[];
+  twoStageFoundFacePersonIndices: Set<number>;
+}> {
   const fullRes = await detectFacesScrfd(runtime, bitmap, scrfdModelId, {
     scoreThreshold,
     signal,
   });
 
   const allFaces: FaceDetection[] = [...fullRes.faces];
-  if (persons.length === 0) return allFaces;
+  const twoStageAttemptedPersonIndices: number[] = [];
+  const twoStageFoundFacePersonIndices = new Set<number>();
+
+  if (persons.length === 0) {
+    return {
+      faces: allFaces,
+      twoStageAttemptedPersonIndices,
+      twoStageFoundFacePersonIndices,
+    };
+  }
 
   const { personFaceIndices } = matchFacesToPersons(persons, allFaces);
   const unmatchedPersons = persons
     .map((person, idx) => ({
       person,
+      idx,
       area: Math.max(0, person.bbox[2]) * Math.max(0, person.bbox[3]),
       hasFace: personFaceIndices[idx].length > 0,
     }))
-    .filter((item) => !item.hasFace && item.area >= 0.008)
+    .filter(
+      (item) =>
+        !item.hasFace &&
+        item.area >= 0.008 &&
+        !skipPersonIndices?.has(item.idx),
+    )
     .sort((a, b) => b.area - a.area)
     .slice(0, MAX_TWO_STAGE_ROIS_PER_FRAME);
 
@@ -329,19 +401,30 @@ async function detectFacesWithTwoStageCrop(
     );
     if (roi[2] < 0.04 || roi[3] < 0.04) continue;
 
-    const crop = extractSubRegionRgba(bitmap, roi, 640);
-    const roiRes = await detectFacesScrfd(runtime, crop, scrfdModelId, {
+    twoStageAttemptedPersonIndices.push(item.idx);
+    const roiRes = await detectFacesScrfd(runtime, bitmap, scrfdModelId, {
+      sourceRect: roi,
       scoreThreshold: Math.max(0.25, scoreThreshold - 0.05),
       signal,
     });
-    for (const det of roiRes.faces) {
-      allFaces.push(projectFaceFromRoi(det, roi));
+    if (roiRes.faces.length > 0) {
+      twoStageFoundFacePersonIndices.add(item.idx);
+      for (const det of roiRes.faces) {
+        allFaces.push(projectFaceFromRoi(det, roi));
+      }
     }
   }
 
-  return allFaces.length > fullRes.faces.length
-    ? nonMaxSuppression(allFaces, 0.45, 64)
-    : allFaces;
+  const faces =
+    allFaces.length > fullRes.faces.length
+      ? nonMaxSuppression(allFaces, 0.45, 64)
+      : allFaces;
+
+  return {
+    faces,
+    twoStageAttemptedPersonIndices,
+    twoStageFoundFacePersonIndices,
+  };
 }
 
 function computeMeanNormalizedEmbedding(
@@ -375,6 +458,8 @@ async function handleAnalyzeImage(
       throw new DOMException('Analysis cancelled', 'AbortError');
     }
 
+    const probe = await runtime.init();
+
     const loadModelTracked = async (modelId: ModelId) => {
       const t0 = performance.now();
       const ctx = await runtime.getSession(modelId, {
@@ -383,34 +468,55 @@ async function handleAnalyzeImage(
       });
       modelLoadMs += performance.now() - t0;
       modelsLoaded.push({
-        modelId,
+        modelId: ctx.resolvedModelId,
         cached: ctx.fromCache,
         backend: ctx.backend,
       });
     };
 
-    const segModelId: ModelId = req.tier === 'high' ? 'person-seg-high' : 'person-seg-lite';
+    const segModelId = await runtime.resolveModelId(
+      req.tier === 'high' ? 'person-seg-high' : 'person-seg-lite',
+    );
     const scrfdModelId: 'scrfd-2.5g' | 'scrfd-10g' =
       req.tier === 'high' ? 'scrfd-10g' : 'scrfd-2.5g';
-    const fairfaceModelId: ModelId = req.tier === 'high' ? 'fairface-q8' : 'fairface-q4';
+    const fairfaceModelId = await runtime.resolveModelId(
+      req.tier === 'high' ? 'fairface-q8' : 'fairface-q4',
+    );
     const clipModelId: ModelId = req.tier === 'high' ? 'mobileclip2-s2' : 'mobileclip2-s0';
 
     if (req.preset === 'all_faces') {
       const faceId: ModelId = req.tier === 'high' ? 'scrfd-10g' : 'yunet-2023mar';
-      await runtime.releaseUnusedSessions(new Set([faceId]));
+      if (!probe.canKeepSessionsWarm) {
+        await runtime.releaseUnusedSessions(new Set([faceId]));
+      }
       await loadModelTracked(faceId);
     } else if (req.preset === 'nsfw_awrah') {
       const nudeId: ModelId = req.tier === 'high' ? 'nudenet-640m' : 'nudenet-320n';
-      await runtime.releaseUnusedSessions(new Set([nudeId, 'segformer-clothes-q8']));
+      const segformerId = await runtime.resolveModelId('segformer-clothes-q8');
+      if (!probe.canKeepSessionsWarm) {
+        await runtime.releaseUnusedSessions(new Set([nudeId, segformerId]));
+      }
+      runtime.prefetchModelBytes([nudeId, segformerId], {
+        onProgress: onDownloadProgress,
+        signal: controller.signal,
+      });
       await loadModelTracked(nudeId);
-      await loadModelTracked('segformer-clothes-q8');
+      await loadModelTracked(segformerId);
     } else {
-      await runtime.releaseUnusedSessions(
-        new Set([segModelId, scrfdModelId, fairfaceModelId]),
+      const phase1aIds: ModelId[] = [segModelId, scrfdModelId, fairfaceModelId];
+      if (!probe.canKeepSessionsWarm) {
+        await runtime.releaseUnusedSessions(new Set(phase1aIds));
+      }
+      runtime.prefetchModelBytes(
+        probe.canKeepSessionsWarm ? [...phase1aIds, clipModelId] : phase1aIds,
+        {
+          onProgress: onDownloadProgress,
+          signal: controller.signal,
+        },
       );
-      await loadModelTracked(segModelId);
-      await loadModelTracked(scrfdModelId);
-      await loadModelTracked(fairfaceModelId);
+      for (const id of phase1aIds) {
+        await loadModelTracked(id);
+      }
     }
 
     if (controller.signal.aborted) {
@@ -477,7 +583,7 @@ async function handleAnalyzeImage(
         percent: 42,
         detail: 'Detecting & aligning faces (SCRFD)',
       });
-      const detectedFaces = await detectFacesWithTwoStageCrop(
+      const { faces: detectedFaces } = await detectFacesWithTwoStageCrop(
         req.imageBitmap,
         segResult.persons,
         scrfdModelId,
@@ -485,28 +591,26 @@ async function handleAnalyzeImage(
         0.35,
       );
 
-      const facesWithGender: FaceWithGender[] = [];
-      for (const face of detectedFaces) {
-        if (controller.signal.aborted) {
-          throw new DOMException('Analysis cancelled', 'AbortError');
-        }
-        const { prediction } = await classifyFaceGenderFairFace(
-          runtime,
-          req.imageBitmap,
-          face.bbox,
-          face.landmarks,
-          req.tier,
-          { signal: controller.signal },
-        );
-        facesWithGender.push({ face, prediction });
-      }
+      const { predictions } = await classifyFaceGendersFairFaceBatch(
+        runtime,
+        req.imageBitmap,
+        detectedFaces,
+        req.tier,
+        { maxBatchSize: 8, signal: controller.signal },
+      );
+      const facesWithGender: FaceWithGender[] = detectedFaces.map((face, idx) => ({
+        face,
+        prediction: predictions[idx],
+      }));
 
-      // Release frame-loop models before loading MobileCLIP2 to bound peak VRAM
+      // Release frame-loop models before MobileCLIP2 only on low-RAM/mobile devices
       const personBodyResults: Array<MobileClip2ScoreResult | undefined> = new Array(
         segResult.persons.length,
       );
       if (segResult.persons.length > 0) {
-        await runtime.releaseUnusedSessions(new Set([clipModelId]));
+        if (!probe.canKeepSessionsWarm) {
+          await runtime.releaseUnusedSessions(new Set([clipModelId]));
+        }
         emitProgress(req.id, {
           phase: 'scanning',
           percent: 72,
@@ -522,20 +626,25 @@ async function handleAnalyzeImage(
           .sort((a, b) => b.score - a.score)
           .slice(0, MAX_IMAGE_BODY_CLIPS);
 
-        for (const item of rankedIndices) {
-          if (controller.signal.aborted) {
-            throw new DOMException('Analysis cancelled', 'AbortError');
-          }
-          const { result } = await classifyPersonBodyMobileClip2(
-            runtime,
+        const crops = rankedIndices.map((item) =>
+          cropPersonUpperBodyRgba(
             req.imageBitmap,
             segResult.persons[item.idx].bbox,
-            req.tier,
-            { signal: controller.signal },
-          );
-          personBodyResults[item.idx] = result;
+            MOBILECLIP2_INPUT_SIZE,
+          ),
+        );
+        const batchBodyRes = await classifyUpperBodyCropsMobileClip2Batch(
+          runtime,
+          crops,
+          req.tier,
+          { batchSize: 8, signal: controller.signal },
+        );
+        for (let i = 0; i < rankedIndices.length; i += 1) {
+          personBodyResults[rankedIndices[i].idx] = batchBodyRes.results[i];
         }
-        await runtime.releaseSession(clipModelId);
+        if (!probe.canKeepSessionsWarm) {
+          await runtime.releaseSession(clipModelId);
+        }
       }
 
       const personThumbnails = await Promise.all(
@@ -725,6 +834,17 @@ async function handleVideoScan(
     if (earlyCancelledIds.delete(req.id)) {
       throw new DOMException('Video scan cancelled', 'AbortError');
     }
+
+    const probe = await runtime.init();
+    const skipThumbnails = Boolean(req.autoConvert);
+    // In Balanced 1-Click Auto-Convert for nsfw_awrah, Review Studio is skipped and all
+    // SegFormer AWRAH_* layers default OFF, so skipping SegFormer is 100% bit-identical.
+    const runSegFormer = !(
+      req.autoConvert &&
+      req.preset === 'nsfw_awrah' &&
+      (req.strictness ?? 'balanced') === 'balanced'
+    );
+
     const loadModelTracked = async (modelId: ModelId) => {
       const t0 = performance.now();
       const ctx = await runtime.getSession(modelId, {
@@ -733,35 +853,59 @@ async function handleVideoScan(
       });
       modelLoadMs += performance.now() - t0;
       modelsLoaded.push({
-        modelId,
+        modelId: ctx.resolvedModelId,
         cached: ctx.fromCache,
         backend: ctx.backend,
       });
     };
 
-    const segModelId: ModelId = req.tier === 'high' ? 'person-seg-high' : 'person-seg-lite';
+    const segModelId = await runtime.resolveModelId(
+      req.tier === 'high' ? 'person-seg-high' : 'person-seg-lite',
+    );
     const scrfdModelId: 'scrfd-2.5g' | 'scrfd-10g' =
       req.tier === 'high' ? 'scrfd-10g' : 'scrfd-2.5g';
-    const fairfaceModelId: ModelId = req.tier === 'high' ? 'fairface-q8' : 'fairface-q4';
+    const fairfaceModelId = await runtime.resolveModelId(
+      req.tier === 'high' ? 'fairface-q8' : 'fairface-q4',
+    );
     const clipModelId: ModelId = req.tier === 'high' ? 'mobileclip2-s2' : 'mobileclip2-s0';
 
     if (req.preset === 'all_faces') {
       const faceId: ModelId = req.tier === 'high' ? 'scrfd-10g' : 'yunet-2023mar';
-      await runtime.releaseUnusedSessions(new Set([faceId]));
+      if (!probe.canKeepSessionsWarm) {
+        await runtime.releaseUnusedSessions(new Set([faceId]));
+      }
       await loadModelTracked(faceId);
     } else if (req.preset === 'nsfw_awrah') {
       const nudeId: ModelId = req.tier === 'high' ? 'nudenet-640m' : 'nudenet-320n';
-      await runtime.releaseUnusedSessions(new Set([nudeId, 'segformer-clothes-q8']));
-      await loadModelTracked(nudeId);
-      await loadModelTracked('segformer-clothes-q8');
+      const required: ModelId[] = [nudeId];
+      if (runSegFormer) {
+        required.push(await runtime.resolveModelId('segformer-clothes-q8'));
+      }
+      if (!probe.canKeepSessionsWarm) {
+        await runtime.releaseUnusedSessions(new Set(required));
+      }
+      runtime.prefetchModelBytes(required, {
+        onProgress: onDownloadProgress,
+        signal: controller.signal,
+      });
+      for (const id of required) {
+        await loadModelTracked(id);
+      }
     } else {
-      // Phase 1A: Load frame-loop models only; defer MobileCLIP2 to Phase 1B
-      await runtime.releaseUnusedSessions(
-        new Set([segModelId, scrfdModelId, fairfaceModelId]),
+      const phase1aIds: ModelId[] = [segModelId, scrfdModelId, fairfaceModelId];
+      if (!probe.canKeepSessionsWarm) {
+        await runtime.releaseUnusedSessions(new Set(phase1aIds));
+      }
+      runtime.prefetchModelBytes(
+        probe.canKeepSessionsWarm ? [...phase1aIds, clipModelId] : phase1aIds,
+        {
+          onProgress: onDownloadProgress,
+          signal: controller.signal,
+        },
       );
-      await loadModelTracked(segModelId);
-      await loadModelTracked(scrfdModelId);
-      await loadModelTracked(fairfaceModelId);
+      for (const id of phase1aIds) {
+        await loadModelTracked(id);
+      }
     }
 
     if (controller.signal.aborted) {
@@ -778,6 +922,11 @@ async function handleVideoScan(
     );
 
     const faceVotesByTrack = new Map<string, GenderVoteObservation[]>();
+    const trackVoteState = new Map<string, TrackVoteRunningState>();
+    const backTurnedState = new Map<string, BackTurnedThrottleState>();
+    let prevFrameTrackedPersons: Array<{ trackId: string; bbox: NormalizedBox }> = [];
+    let lastTrackedInputs: TrackerDetectionInput[] = [];
+
     const thumbnails = new Map<string, string | undefined>();
     const bestThumbScore = new Map<string, number>();
     const thumbUpdates = new Map<string, number>();
@@ -789,6 +938,28 @@ async function handleVideoScan(
         faceVotesByTrack.set(trackId, list);
       }
       list.push(vote);
+
+      const signed = computeGenderVoteWeight(vote);
+      if (signed !== 0) {
+        let st = trackVoteState.get(trackId);
+        if (!st) {
+          st = {
+            voteCount: 0,
+            femaleWeight: 0,
+            maleWeight: 0,
+            lastVoteSec: vote.timestampSec,
+            lastMaxFaceArea: vote.faceAreaRatio,
+          };
+          trackVoteState.set(trackId, st);
+        }
+        st.voteCount += 1;
+        if (signed > 0) st.femaleWeight += signed;
+        else st.maleWeight += -signed;
+        st.lastVoteSec = vote.timestampSec;
+        if (vote.faceAreaRatio > st.lastMaxFaceArea) {
+          st.lastMaxFaceArea = vote.faceAreaRatio;
+        }
+      }
     };
 
     const maybeUpdateThumbnail = async (
@@ -797,6 +968,7 @@ async function handleVideoScan(
       bbox: [number, number, number, number],
       score: number,
     ) => {
+      if (skipThumbnails) return;
       const hasThumb = thumbnails.has(trackId);
       const prevBest = bestThumbScore.get(trackId) ?? 0;
       const updates = thumbUpdates.get(trackId) ?? 0;
@@ -830,10 +1002,28 @@ async function handleVideoScan(
         break;
       }
 
+      // Strictly static frame fast-path: carry forward exact previous detections with 0 ML work
+      if (msg.type === 'staticReuse') {
+        if (lastTrackedInputs.length > 0) {
+          tracker.update(msg.timestampSec, lastTrackedInputs);
+        }
+        sampledIdx += 1;
+        safePostPort({
+          type: 'frameDone',
+          seq: msg.seq,
+          timestampSec: msg.timestampSec,
+          trackCount: tracker.getTrackCount(),
+        });
+        continue;
+      }
+
       const { bitmap, timestampSec, isSceneCut, seq } = msg;
       try {
         if (isSceneCut) {
           tracker.onSceneCut();
+          prevFrameTrackedPersons = [];
+          backTurnedState.clear();
+          lastTrackedInputs = [];
         }
 
         if (req.preset === 'all_faces') {
@@ -856,15 +1046,18 @@ async function handleVideoScan(
             bbox: f.bbox,
             confidence: f.confidence,
           }));
+          lastTrackedInputs = inputs;
           const matches = tracker.update(timestampSec, inputs);
-          for (const match of matches) {
-            const det = faces[match.detectionIndex];
-            await maybeUpdateThumbnail(
-              match.trackId,
-              bitmap,
-              det.bbox,
-              det.confidence,
-            );
+          if (!skipThumbnails) {
+            for (const match of matches) {
+              const det = faces[match.detectionIndex];
+              await maybeUpdateThumbnail(
+                match.trackId,
+                bitmap,
+                det.bbox,
+                det.confidence,
+              );
+            }
           }
         } else if (req.preset === 'nsfw_awrah') {
           const { detections } = await detectNudeNet(runtime, bitmap, req.tier, {
@@ -879,7 +1072,7 @@ async function handleVideoScan(
           }));
 
           // Run pixel-accurate SegFormer-B2-Clothes on frame 0, scene cuts, and every 2nd sampled frame
-          if (isSceneCut || sampledIdx % 2 === 0) {
+          if (runSegFormer && (isSceneCut || sampledIdx % 2 === 0)) {
             const { detections: segDetections } = await detectSegFormerClothes(
               runtime,
               bitmap,
@@ -896,15 +1089,18 @@ async function handleVideoScan(
             }
           }
 
+          lastTrackedInputs = inputs;
           const matches = tracker.update(timestampSec, inputs);
-          for (const match of matches) {
-            const input = inputs[match.detectionIndex];
-            await maybeUpdateThumbnail(
-              match.trackId,
-              bitmap,
-              input.bbox,
-              input.confidence,
-            );
+          if (!skipThumbnails) {
+            for (const match of matches) {
+              const input = inputs[match.detectionIndex];
+              await maybeUpdateThumbnail(
+                match.trackId,
+                bitmap,
+                input.bbox,
+                input.confidence,
+              );
+            }
           }
         } else {
           const segResult = await detectPersonsRfDetrSeg(runtime, bitmap, req.tier, {
@@ -912,49 +1108,55 @@ async function handleVideoScan(
             maskMaxSide: 128,
             signal: controller.signal,
           });
-          const detectedFaces = await detectFacesWithTwoStageCrop(
+
+          // Identify low-motion back-turned tracks whose 2-stage SCRFD can be throttled safely
+          const skipTwoStageIndices = new Set<number>();
+          if (prevFrameTrackedPersons.length > 0 && segResult.persons.length > 0) {
+            for (let pi = 0; pi < segResult.persons.length; pi += 1) {
+              const pb = segResult.persons[pi].bbox;
+              let bestIoU = 0.65;
+              let bestId: string | null = null;
+              for (const prev of prevFrameTrackedPersons) {
+                const iou = computeIoU(pb, prev.bbox);
+                if (iou > bestIoU) {
+                  bestIoU = iou;
+                  bestId = prev.trackId;
+                }
+              }
+              if (bestId) {
+                const bt = backTurnedState.get(bestId);
+                if (bt && bt.missStreak >= TWO_STAGE_MISS_STREAK_THRESHOLD) {
+                  bt.skipCounter += 1;
+                  if (bt.skipCounter % TWO_STAGE_THROTTLE_PERIOD !== 0) {
+                    skipTwoStageIndices.add(pi);
+                  }
+                }
+              }
+            }
+          }
+
+          const {
+            faces: detectedFaces,
+            twoStageAttemptedPersonIndices,
+            twoStageFoundFacePersonIndices,
+          } = await detectFacesWithTwoStageCrop(
             bitmap,
             segResult.persons,
             scrfdModelId,
             controller.signal,
             0.32,
+            skipTwoStageIndices,
           );
 
-          // Cap gender classification to top 16 faces per frame to avoid crowd stalls
-          const rankedFaces = [...detectedFaces]
-            .sort((a, b) => {
-              const scoreA = a.confidence * Math.sqrt(Math.max(1e-4, a.bbox[2] * a.bbox[3]));
-              const scoreB = b.confidence * Math.sqrt(Math.max(1e-4, b.bbox[2] * b.bbox[3]));
-              return scoreB - scoreA;
-            })
-            .slice(0, MAX_GENDER_FACES_PER_FRAME);
-
-          const facesWithGender: FaceWithGender[] = [];
-          for (const face of rankedFaces) {
-            if (controller.signal.aborted) {
-              throw new DOMException('Video scan cancelled', 'AbortError');
-            }
-            const { prediction } = await classifyFaceGenderFairFace(
-              runtime,
-              bitmap,
-              face.bbox,
-              face.landmarks,
-              req.tier,
-              { signal: controller.signal },
-            );
-            facesWithGender.push({ face, prediction });
-          }
-
+          // Step 1: Match faces to persons & union headwear masks BEFORE tracking
           const { personFaceIndices, unmatchedFaceIndices } = matchFacesToPersons(
             segResult.persons,
-            facesWithGender.map((fg) => fg.face),
+            detectedFaces,
           );
 
-          // Union matched (expanded) face boxes into each person's mask BEFORE tracking
-          // so RF-DETR-Seg never clips a moving hijabi woman's face or headscarf edge.
           const mergedPersons = segResult.persons.map((p, pi) => {
             const matchedFaceBoxes = personFaceIndices[pi].map(
-              (fi) => facesWithGender[fi].face.bbox,
+              (fi) => detectedFaces[fi].bbox,
             );
             return unionFaceBoxesIntoPersonDetection(p, matchedFaceBoxes, 128);
           });
@@ -967,7 +1169,7 @@ async function handleVideoScan(
               mask: mergedPersons[pi].mask,
             })),
             ...unmatchedFaceIndices.map((fi) => {
-              const f = facesWithGender[fi].face;
+              const f = detectedFaces[fi];
               return {
                 kind: 'face' as const,
                 bbox: f.bbox,
@@ -976,6 +1178,9 @@ async function handleVideoScan(
             }),
           ];
 
+          lastTrackedInputs = combinedInputs;
+
+          // Step 2: Run ByteTrackLite FIRST so we know each detection's persistent trackId
           const matches = tracker.update(timestampSec, combinedInputs);
           const matchByIndex = new Map<number, string>();
           for (const m of matches) {
@@ -983,24 +1188,109 @@ async function handleVideoScan(
           }
 
           const numPersons = segResult.persons.length;
+          const nextTrackedPersons: Array<{ trackId: string; bbox: NormalizedBox }> = [];
+
+          // Update back-turned throttle state per person track
+          const attemptedSet = new Set(twoStageAttemptedPersonIndices);
           for (let pi = 0; pi < numPersons; pi += 1) {
             const trackId = matchByIndex.get(pi);
             if (!trackId) continue;
+            nextTrackedPersons.push({ trackId, bbox: segResult.persons[pi].bbox });
 
-            const person = segResult.persons[pi];
-            const linkedFaces = personFaceIndices[pi];
-            for (const fi of linkedFaces) {
-              const { face, prediction } = facesWithGender[fi];
-              recordFaceVote(trackId, {
-                timestampSec,
-                gender: prediction.gender,
-                faceConfidence: face.confidence,
-                genderConfidence: prediction.confidence,
-                faceAreaRatio: Math.max(0, face.bbox[2]) * Math.max(0, face.bbox[3]),
+            if (personFaceIndices[pi].length > 0 || twoStageFoundFacePersonIndices.has(pi)) {
+              backTurnedState.delete(trackId);
+            } else if (attemptedSet.has(pi)) {
+              const prev = backTurnedState.get(trackId);
+              if (prev) {
+                prev.missStreak += 1;
+              } else {
+                backTurnedState.set(trackId, { missStreak: 1, skipCounter: 0 });
+              }
+            }
+          }
+          prevFrameTrackedPersons = nextTrackedPersons;
+
+          // Step 3: Collect ONLY faces whose track is not yet consensus-locked (or due for drift check)
+          interface PendingFaceClassify {
+            trackId: string;
+            face: FaceDetection;
+            faceArea: number;
+            rankScore: number;
+          }
+          const pendingFaces: PendingFaceClassify[] = [];
+
+          for (let pi = 0; pi < numPersons; pi += 1) {
+            const trackId = matchByIndex.get(pi);
+            if (!trackId) continue;
+            const voteState = trackVoteState.get(trackId);
+            for (const fi of personFaceIndices[pi]) {
+              const face = detectedFaces[fi];
+              const faceArea = Math.max(0, face.bbox[2]) * Math.max(0, face.bbox[3]);
+              if (shouldClassifyTrackFace(voteState, timestampSec, faceArea)) {
+                pendingFaces.push({
+                  trackId,
+                  face,
+                  faceArea,
+                  rankScore: face.confidence * Math.sqrt(Math.max(1e-4, faceArea)),
+                });
+              }
+            }
+          }
+
+          for (let u = 0; u < unmatchedFaceIndices.length; u += 1) {
+            const detIdx = numPersons + u;
+            const trackId = matchByIndex.get(detIdx);
+            if (!trackId) continue;
+            const face = detectedFaces[unmatchedFaceIndices[u]];
+            const faceArea = Math.max(0, face.bbox[2]) * Math.max(0, face.bbox[3]);
+            if (shouldClassifyTrackFace(trackVoteState.get(trackId), timestampSec, faceArea)) {
+              pendingFaces.push({
+                trackId,
+                face,
+                faceArea,
+                rankScore: face.confidence * Math.sqrt(Math.max(1e-4, faceArea)),
               });
             }
+          }
 
-            // Reservoir up to 5 crisp upper-body crops per track for Phase 1B MobileCLIP2
+          // Step 4: Batch-classify all needed faces in ONE FairFace ViT GPU dispatch
+          if (pendingFaces.length > 0) {
+            const rankedPending =
+              pendingFaces.length > MAX_GENDER_FACES_PER_FRAME
+                ? [...pendingFaces]
+                    .sort((a, b) => b.rankScore - a.rankScore)
+                    .slice(0, MAX_GENDER_FACES_PER_FRAME)
+                : pendingFaces;
+            const cropTargets: FairFaceCropTarget[] = rankedPending.map((item) => ({
+              bbox: item.face.bbox,
+              landmarks: item.face.landmarks,
+            }));
+            const { predictions } = await classifyFaceGendersFairFaceBatch(
+              runtime,
+              bitmap,
+              cropTargets,
+              req.tier,
+              { maxBatchSize: 8, signal: controller.signal },
+            );
+
+            for (let i = 0; i < rankedPending.length; i += 1) {
+              const item = rankedPending[i];
+              const prediction = predictions[i];
+              recordFaceVote(item.trackId, {
+                timestampSec,
+                gender: prediction.gender,
+                faceConfidence: item.face.confidence,
+                genderConfidence: prediction.confidence,
+                faceAreaRatio: item.faceArea,
+              });
+            }
+          }
+
+          // Step 5: Reservoir upper-body crops & (when not Auto-Convert) update thumbnails
+          for (let pi = 0; pi < numPersons; pi += 1) {
+            const trackId = matchByIndex.get(pi);
+            if (!trackId) continue;
+            const person = segResult.persons[pi];
             cropReservoir.consider(
               trackId,
               bitmap,
@@ -1008,33 +1298,28 @@ async function handleVideoScan(
               timestampSec,
               person.confidence,
             );
-
-            // Prefer person thumbnails from frames where a face is visible
-            const thumbScore =
-              linkedFaces.length > 0 ? person.confidence * 1.5 : person.confidence;
-            await maybeUpdateThumbnail(
-              trackId,
-              bitmap,
-              mergedPersons[pi].bbox,
-              thumbScore,
-            );
+            if (!skipThumbnails) {
+              const thumbScore =
+                personFaceIndices[pi].length > 0
+                  ? person.confidence * 1.5
+                  : person.confidence;
+              await maybeUpdateThumbnail(
+                trackId,
+                bitmap,
+                mergedPersons[pi].bbox,
+                thumbScore,
+              );
+            }
           }
 
-          for (let u = 0; u < unmatchedFaceIndices.length; u += 1) {
-            const detIdx = numPersons + u;
-            const trackId = matchByIndex.get(detIdx);
-            if (!trackId) continue;
-
-            const fi = unmatchedFaceIndices[u];
-            const { face, prediction } = facesWithGender[fi];
-            recordFaceVote(trackId, {
-              timestampSec,
-              gender: prediction.gender,
-              faceConfidence: face.confidence,
-              genderConfidence: prediction.confidence,
-              faceAreaRatio: Math.max(0, face.bbox[2]) * Math.max(0, face.bbox[3]),
-            });
-            await maybeUpdateThumbnail(trackId, bitmap, face.bbox, face.confidence);
+          if (!skipThumbnails) {
+            for (let u = 0; u < unmatchedFaceIndices.length; u += 1) {
+              const detIdx = numPersons + u;
+              const trackId = matchByIndex.get(detIdx);
+              if (!trackId) continue;
+              const face = detectedFaces[unmatchedFaceIndices[u]];
+              await maybeUpdateThumbnail(trackId, bitmap, face.bbox, face.confidence);
+            }
           }
         }
 
@@ -1060,8 +1345,7 @@ async function handleVideoScan(
 
     const rawTracks = tracker.finalize();
 
-    // Phase 1B: Unload frame-loop models before loading MobileCLIP2, then run
-    // zero-shot hijab/body verification & compute visual Re-ID embeddings per track.
+    // Phase 1B: Run mini-batched MobileCLIP2 zero-shot hijab/body verification & Re-ID
     const bodyVotesByTrack = new Map<string, BodyGenderObservation[]>();
     const embeddingsByTrack = new Map<string, Float32Array | null>();
 
@@ -1069,7 +1353,9 @@ async function handleVideoScan(
       (req.preset === 'women' || req.preset === 'men') &&
       cropReservoir.size() > 0
     ) {
-      await runtime.releaseUnusedSessions(new Set([clipModelId]));
+      if (!probe.canKeepSessionsWarm) {
+        await runtime.releaseUnusedSessions(new Set([clipModelId]));
+      }
       emitProgress(req.id, {
         phase: 'scanning',
         percent: 96,
@@ -1078,39 +1364,56 @@ async function handleVideoScan(
       await loadModelTracked(clipModelId);
 
       try {
+        const flatMeta: Array<{ trackId: string; sample: TrackCropSample }> = [];
+        const flatCrops: RgbaImage[] = [];
         for (const [trackId, crops] of cropReservoir.entries()) {
-          if (controller.signal.aborted) {
-            throw new DOMException('Video scan cancelled', 'AbortError');
+          for (const sample of crops) {
+            flatMeta.push({ trackId, sample });
+            flatCrops.push(sample.rgba256);
           }
-          const obsList: BodyGenderObservation[] = [];
-          const embs: Float32Array[] = [];
-          for (const crop of crops) {
-            if (controller.signal.aborted) {
-              throw new DOMException('Video scan cancelled', 'AbortError');
-            }
-            const { result } = await classifyUpperBodyCropMobileClip2(
-              runtime,
-              crop.rgba256,
-              req.tier,
-              { signal: controller.signal },
-            );
-            obsList.push({
-              timestampSec: crop.timestampSec,
-              gender: result.gender,
-              confidence: result.confidence,
-              femaleProb: result.femaleProb,
-              maleProb: result.maleProb,
-              hijabProb: result.hijabProb,
-              areaRatio: crop.areaRatio,
-            });
-            embs.push(result.embedding);
+        }
+
+        const { results: batchResults } = await classifyUpperBodyCropsMobileClip2Batch(
+          runtime,
+          flatCrops,
+          req.tier,
+          { batchSize: 8, signal: controller.signal },
+        );
+
+        const embsByTrack = new Map<string, Float32Array[]>();
+        for (let i = 0; i < flatMeta.length; i += 1) {
+          const { trackId, sample } = flatMeta[i];
+          const res = batchResults[i];
+          let obsList = bodyVotesByTrack.get(trackId);
+          if (!obsList) {
+            obsList = [];
+            bodyVotesByTrack.set(trackId, obsList);
           }
-          bodyVotesByTrack.set(trackId, obsList);
+          obsList.push({
+            timestampSec: sample.timestampSec,
+            gender: res.gender,
+            confidence: res.confidence,
+            femaleProb: res.femaleProb,
+            maleProb: res.maleProb,
+            hijabProb: res.hijabProb,
+            areaRatio: sample.areaRatio,
+          });
+          let embList = embsByTrack.get(trackId);
+          if (!embList) {
+            embList = [];
+            embsByTrack.set(trackId, embList);
+          }
+          embList.push(res.embedding);
+        }
+
+        for (const [trackId, embs] of embsByTrack.entries()) {
           embeddingsByTrack.set(trackId, computeMeanNormalizedEmbedding(embs));
         }
       } finally {
         cropReservoir.clear();
-        await runtime.releaseSession(clipModelId);
+        if (!probe.canKeepSessionsWarm) {
+          await runtime.releaseSession(clipModelId);
+        }
       }
     }
 

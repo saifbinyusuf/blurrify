@@ -6,6 +6,7 @@ import {
   bucketResolution,
   trackEvent,
 } from '../analytics/telemetry';
+import { BRAND } from '../config/brand';
 import { useI18n } from '../i18n';
 import {
   detectBrowserCapabilities,
@@ -381,6 +382,8 @@ export function App() {
         preset: config.preset,
         tier: config.tier,
         temporalPaddingSec: initialRenderConfig.temporalPaddingSec,
+        autoConvert: config.autoConvert,
+        strictness: config.strictness,
         signal: controller.signal,
         onProgress: (event) => {
           setVideoScanProgress(event);
@@ -991,6 +994,14 @@ export function App() {
             >
               {t('footer.modelsLink')}
             </button>
+            <a
+              href={BRAND.repoUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-secondary hover:text-accent"
+            >
+              {t('footer.sourceLink')}
+            </a>
           </div>
         </div>
       </footer>

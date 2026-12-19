@@ -246,9 +246,48 @@ function buildCodecStringsForCandidate(
 }
 
 /**
+ * Probes the WebCodecs VideoDecoder preferring hardware acceleration first,
+ * falling back cleanly to the browser default if hardware decode is unavailable.
+ */
+export async function selectVideoDecoderConfig(
+  baseConfig: VideoDecoderConfig,
+  isConfigSupportedFn?: (
+    config: VideoDecoderConfig,
+  ) => Promise<{ supported?: boolean }>,
+): Promise<VideoDecoderConfig | null> {
+  const checkFn =
+    isConfigSupportedFn ??
+    (typeof VideoDecoder !== 'undefined' &&
+    typeof VideoDecoder.isConfigSupported === 'function'
+      ? (cfg: VideoDecoderConfig) => VideoDecoder.isConfigSupported(cfg)
+      : undefined);
+
+  if (!checkFn) return null;
+
+  const candidates: VideoDecoderConfig[] = [
+    { ...baseConfig, hardwareAcceleration: 'prefer-hardware' },
+    { ...baseConfig, hardwareAcceleration: 'no-preference' },
+  ];
+
+  for (const cfg of candidates) {
+    try {
+      const res = await checkFn(cfg);
+      if (res.supported) {
+        return cfg;
+      }
+    } catch {
+      // Try next decoder hint
+    }
+  }
+  return null;
+}
+
+/**
  * Probes the WebCodecs VideoEncoder codec ladder in exact priority order:
  * avc1.640028 -> avc1.4d0028 -> avc1.42001f -> vp09.00.10.08.
- * Falls back to prefer-software if the default pass rejects all candidates.
+ *
+ * Uses a 3-pass hardware-first strategy (`prefer-hardware` -> `no-preference` -> `prefer-software`)
+ * so a hardware-accelerated Main/Baseline profile is selected over a slow software High fallback.
  */
 export async function selectVideoEncoderConfig(params: {
   width: number;
@@ -266,7 +305,11 @@ export async function selectVideoEncoderConfig(params: {
 
   if (!checkFn) return null;
 
-  const passes: ReadonlyArray<'default' | 'software'> = ['default', 'software'];
+  const passes: ReadonlyArray<'hardware' | 'default' | 'software'> = [
+    'hardware',
+    'default',
+    'software',
+  ];
 
   for (const pass of passes) {
     for (const candidate of VIDEO_CODEC_LADDER) {
@@ -280,16 +323,14 @@ export async function selectVideoEncoderConfig(params: {
 
       for (const codec of codecStrings) {
         const config: VideoEncoderConfig =
-          pass === 'default'
+          pass === 'software'
             ? {
                 codec,
                 width: params.width,
                 height: params.height,
                 bitrate: params.bitrate,
                 framerate: params.framerate,
-                bitrateMode: 'variable',
-                latencyMode: 'quality',
-                hardwareAcceleration: 'no-preference',
+                hardwareAcceleration: 'prefer-software',
                 ...(isAvc ? { avc: { format: 'avc' as const } } : {}),
               }
             : {
@@ -298,7 +339,10 @@ export async function selectVideoEncoderConfig(params: {
                 height: params.height,
                 bitrate: params.bitrate,
                 framerate: params.framerate,
-                hardwareAcceleration: 'prefer-software',
+                bitrateMode: 'variable',
+                latencyMode: 'quality',
+                hardwareAcceleration:
+                  pass === 'hardware' ? 'prefer-hardware' : 'no-preference',
                 ...(isAvc ? { avc: { format: 'avc' as const } } : {}),
               };
 

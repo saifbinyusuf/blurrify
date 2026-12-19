@@ -8,6 +8,7 @@ import {
   estimateExportBytes,
   resolveAvcLevelHex,
   resolveVp9CodecCandidates,
+  selectVideoDecoderConfig,
   selectVideoEncoderConfig,
   shouldRecommendDiskStreaming,
 } from '../src/video/exportHelpers';
@@ -165,6 +166,43 @@ describe('selectVideoEncoderConfig', () => {
     expect(selected?.encoderConfig.hardwareAcceleration).toBe('prefer-software');
     expect(selected?.encoderConfig.bitrateMode).toBeUndefined();
     expect(selected?.encoderConfig.latencyMode).toBeUndefined();
+  });
+
+  it('prefers hardware-accelerated Main profile over software-fallback High profile', async () => {
+    const selected = await selectVideoEncoderConfig({
+      width: 1920,
+      height: 1080,
+      bitrate: 8_000_000,
+      framerate: 30,
+      isConfigSupportedFn: async (cfg) => ({
+        supported:
+          (cfg.hardwareAcceleration === 'prefer-hardware' &&
+            cfg.codec === 'avc1.4d0028') ||
+          (cfg.hardwareAcceleration === 'no-preference' &&
+            cfg.codec === 'avc1.640028'),
+      }),
+    });
+
+    expect(selected?.codec).toBe('avc1.4d0028');
+    expect(selected?.encoderConfig.hardwareAcceleration).toBe('prefer-hardware');
+  });
+
+  it('selects hardware-accelerated VideoDecoder first with no-preference fallback', async () => {
+    const hwCfg = await selectVideoDecoderConfig(
+      { codec: 'avc1.640028', codedWidth: 1920, codedHeight: 1080 },
+      async (cfg) => ({
+        supported: cfg.hardwareAcceleration === 'prefer-hardware',
+      }),
+    );
+    expect(hwCfg?.hardwareAcceleration).toBe('prefer-hardware');
+
+    const fallbackCfg = await selectVideoDecoderConfig(
+      { codec: 'avc1.640028', codedWidth: 1920, codedHeight: 1080 },
+      async (cfg) => ({
+        supported: cfg.hardwareAcceleration === 'no-preference',
+      }),
+    );
+    expect(fallbackCfg?.hardwareAcceleration).toBe('no-preference');
   });
 
   it('returns null when no codec is supported or probe throws', async () => {

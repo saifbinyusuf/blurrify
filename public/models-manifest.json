@@ -1,5 +1,5 @@
 {
-  "version": "2.0.0",
+  "version": "2.1.0",
   "models": {
     "yunet-2023mar": {
       "url": "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx",
@@ -25,10 +25,22 @@
       "sha256": "d4f3a3e780b5c6ba4705697577027da1053a73bcec08d02f8bbc34359037c8ae",
       "license": "Apache-2.0"
     },
+    "fairface-q4f16": {
+      "url": "https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX/resolve/main/onnx/model_q4f16.onnx",
+      "bytes": 49718585,
+      "sha256": "c6a0862eaca5a7d354fcfa9ba58091b7374a44425fa2627c9dcc3076cfa16dc9",
+      "license": "Apache-2.0"
+    },
     "fairface-q8": {
       "url": "https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX/resolve/main/onnx/model_quantized.onnx",
       "bytes": 87333629,
       "sha256": "66c7093cce058fa8722bb452255f63a31c1d507a69b0fc98cb8254a826cf4cf4",
+      "license": "Apache-2.0"
+    },
+    "fairface-fp16": {
+      "url": "https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX/resolve/main/onnx/model_fp16.onnx",
+      "bytes": 171801382,
+      "sha256": "62289402926cb478d94a003d239bc48c86a9a2cddc461f2d5cafecf857542a80",
       "license": "Apache-2.0"
     },
     "mobileclip2-s0": {
@@ -47,6 +59,12 @@
       "url": "https://huggingface.co/Younicorn/rf-detr-seg-nano-ONNX/resolve/main/onnx/model_q8.onnx",
       "bytes": 32630489,
       "sha256": "8b23cb0a927f369a266bb44aa3c0c1dbbeee2f3e8151493e0c4d7b44af10b724",
+      "license": "Apache-2.0"
+    },
+    "person-seg-lite-fp16": {
+      "url": "https://huggingface.co/Younicorn/rf-detr-seg-nano-ONNX/resolve/main/onnx/model_fp16.onnx",
+      "bytes": 62143366,
+      "sha256": "671a81c90620ca8cd02efa1f6fbf719d806d7f1d3b0caf842423b86355ea3793",
       "license": "Apache-2.0"
     },
     "person-seg-high": {
@@ -71,6 +89,12 @@
       "url": "https://huggingface.co/Xenova/segformer_b2_clothes/resolve/main/onnx/model_quantized.onnx",
       "bytes": 28837959,
       "sha256": "2b18fbdd196a7ee12702c2fceaa6f812fe70d1154573a43bd62667b9157ee48d",
+      "license": "MIT"
+    },
+    "segformer-clothes-fp16": {
+      "url": "https://huggingface.co/Xenova/segformer_b2_clothes/resolve/main/onnx/model_fp16.onnx",
+      "bytes": 55518097,
+      "sha256": "fb26597b765a26a3ca30a776b95916bea145c7b1a13b6cb99a27dffba51101ef",
       "license": "MIT"
     }
   }

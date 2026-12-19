@@ -26,7 +26,7 @@ import {
   getAdaptiveSampleFps,
   getMotionAdaptiveSampleRates,
 } from '../ml/sceneCut';
-import { resolveBlurRegionsForFrame } from '../render/filterTracks';
+import { PreparedTrackIndex } from '../render/filterTracks';
 import { BlurCompositor } from '../render/webglBlur';
 import type {
   ExecutionBackend,
@@ -45,6 +45,7 @@ import {
   buildExportFilename,
   computeExportDimensions,
   computeTargetVideoBitrate,
+  selectVideoDecoderConfig,
   selectVideoEncoderConfig,
 } from '../video/exportHelpers';
 
@@ -130,9 +131,11 @@ const earlyCancelledIds = new Set<string>();
 let queue: Promise<void> = Promise.resolve();
 
 const MAX_DECODE_QUEUE_SIZE = 8;
-const MAX_ENCODE_QUEUE_SIZE = 8;
-const MAX_PENDING_MUX_PACKETS = 16;
-const MAX_INFLIGHT_ML_FRAMES = 2;
+const MAX_ENCODE_QUEUE_SIZE = 14;
+const MAX_PENDING_MUX_PACKETS = 28;
+const MAX_INFLIGHT_ML_FRAMES = 3;
+const CUT_READBACK_BATCH_SIZE = 6;
+const STATIC_REUSE_HEARTBEAT_SEC = 1.0;
 const KEYFRAME_INTERVAL_SEC = 2.0;
 const SCENE_CUT_MIN_KEYFRAME_GAP_SEC = 0.5;
 const STREAM_TARGET_CHUNK_SIZE = 16 * 1024 * 1024;
@@ -148,12 +151,24 @@ function isAbortError(err: unknown): boolean {
   );
 }
 
+/**
+ * Computes optimal Pass 1 frame dimensions for ML inference without losing any
+ * model input resolution: `all_faces` and `nsfw_awrah` never consume inputs
+ * larger than 640px, whereas `women`/`men` retain 1280/1920px for 2-stage face
+ * and upper-body crops.
+ */
 function computeMlDimensions(
   displayW: number,
   displayH: number,
+  preset: PresetMode,
   tier: QualityTier,
 ): { width: number; height: number } {
-  const maxLongSide = tier === 'high' ? 1920 : 1280;
+  const maxLongSide =
+    preset === 'all_faces' || preset === 'nsfw_awrah'
+      ? 640
+      : tier === 'high'
+        ? 1920
+        : 1280;
   const safeW = Math.max(16, Math.round(displayW));
   const safeH = Math.max(16, Math.round(displayH));
   const longSide = Math.max(safeW, safeH);
@@ -196,6 +211,11 @@ function drawRotatedVideoFrame(
   ctx.restore();
 }
 
+interface PendingCutFrame {
+  frame: VideoFrame;
+  timestampSec: number;
+}
+
 async function handleScanPass1(
   req: Extract<VideoWorkerRequest, { type: 'scanPass1' }>,
 ): Promise<void> {
@@ -214,6 +234,20 @@ async function handleScanPass1(
   let inFlightMlFrames = 0;
   let lastCompletedTimestampSec = 0;
   let latestTrackCount = 0;
+
+  const pendingCutFrames: PendingCutFrame[] = [];
+  const closePendingCutFrames = () => {
+    while (pendingCutFrames.length > 0) {
+      const item = pendingCutFrames.pop();
+      if (item) {
+        try {
+          item.frame.close();
+        } catch {
+          // Already closed
+        }
+      }
+    }
+  };
 
   let backpressureResolvers: Array<() => void> = [];
   const wakeBackpressure = () => {
@@ -308,12 +342,7 @@ async function handleScanPass1(
       );
     }
 
-    // Wait for ML worker to finish loading ONNX models before demuxing frames
-    const activeBackend = await mlReadyPromise;
-    if (aborted) {
-      throw new DOMException('Video scan cancelled', 'AbortError');
-    }
-
+    // Overlap container demux, metadata probe & decoder support check with ML model loading!
     input = new Input({
       source: new BlobSource(req.file),
       formats: ALL_FORMATS,
@@ -324,33 +353,35 @@ async function handleScanPass1(
       throw new Error('No decodable video track found in this file.');
     }
 
-    const decoderConfig = await videoTrack.getDecoderConfig();
-    if (!decoderConfig) {
+    const rawDecoderConfig = await videoTrack.getDecoderConfig();
+    if (!rawDecoderConfig) {
       throw new Error('Unable to determine video decoder configuration.');
     }
 
-    const support = await VideoDecoder.isConfigSupported(decoderConfig);
-    if (!support.supported) {
-      const codecLabel = (await videoTrack.getCodec()) ?? decoderConfig.codec;
+    const decoderConfig = await selectVideoDecoderConfig(rawDecoderConfig);
+    if (!decoderConfig) {
+      const codecLabel = (await videoTrack.getCodec()) ?? rawDecoderConfig.codec;
       throw new Error(
         `This browser cannot decode the video codec (${codecLabel}) via WebCodecs.`,
       );
     }
 
-    const rawDuration = await input
-      .computeDuration()
-      .catch(() => videoTrack.computeDuration().catch(() => 0));
-    const displayW =
-      (await videoTrack.getDisplayWidth().catch(() => 0)) ||
-      (await videoTrack.getCodedWidth().catch(() => 0)) ||
-      640;
-    const displayH =
-      (await videoTrack.getDisplayHeight().catch(() => 0)) ||
-      (await videoTrack.getCodedHeight().catch(() => 0)) ||
-      360;
-    const rotation = await videoTrack.getRotation().catch((): Rotation => 0);
+    const [rawDuration, displayW, displayH, rotation, stats] = await Promise.all([
+      input
+        .computeDuration()
+        .catch(() => videoTrack.computeDuration().catch(() => 0)),
+      videoTrack
+        .getDisplayWidth()
+        .catch(() => 0)
+        .then(async (w) => w || (await videoTrack.getCodedWidth().catch(() => 0)) || 640),
+      videoTrack
+        .getDisplayHeight()
+        .catch(() => 0)
+        .then(async (h) => h || (await videoTrack.getCodedHeight().catch(() => 0)) || 360),
+      videoTrack.getRotation().catch((): Rotation => 0),
+      videoTrack.computePacketStats(120).catch(() => null),
+    ]);
 
-    const stats = await videoTrack.computePacketStats(120).catch(() => null);
     const sourceFps =
       stats &&
       Number.isFinite(stats.averagePacketRate) &&
@@ -370,14 +401,16 @@ async function handleScanPass1(
     const { width: mlW, height: mlH } = computeMlDimensions(
       displayW,
       displayH,
+      req.preset,
       req.tier,
     );
 
-    const cutCanvas = new OffscreenCanvas(
-      SCENE_CUT_GRID_SIZE,
+    // Batched horizontal strip canvas reduces synchronous getImageData() GPU stalls by 6x
+    const cutStripCanvas = new OffscreenCanvas(
+      SCENE_CUT_GRID_SIZE * CUT_READBACK_BATCH_SIZE,
       SCENE_CUT_GRID_SIZE,
     );
-    const cutCtx = cutCanvas.getContext('2d', { willReadFrequently: true });
+    const cutCtx = cutStripCanvas.getContext('2d', { willReadFrequently: true });
     if (!cutCtx) {
       throw new Error('Failed to create 2D context for scene-cut detection.');
     }
@@ -386,6 +419,12 @@ async function handleScanPass1(
     const mlCtx = mlCanvas.getContext('2d');
     if (!mlCtx) {
       throw new Error('Failed to create 2D context for video frame sampling.');
+    }
+
+    // Now wait for ML worker to finish loading ONNX models (demux/probe already complete!)
+    const activeBackend = await mlReadyPromise;
+    if (aborted) {
+      throw new DOMException('Video scan cancelled', 'AbortError');
     }
 
     const sceneCutDetector = new SceneCutDetector();
@@ -399,6 +438,8 @@ async function handleScanPass1(
 
     let decodedFrames = 0;
     let sampledFrames = 0;
+    let hasSentRealMlFrame = false;
+    let lastRealMlTimestampSec = -Infinity;
     let lastFrameTimestampSec = 0;
     const scanStartMs = performance.now();
     let lastProgressAt = 0;
@@ -433,8 +474,88 @@ async function handleScanPass1(
       });
     };
 
+    const flushCutBatch = (discardOnly: boolean) => {
+      const count = pendingCutFrames.length;
+      if (count === 0) return;
+      const batch = pendingCutFrames.splice(0, count);
+      try {
+        if (discardOnly || aborted || decoderError || mlError) {
+          return;
+        }
+        const stripW = count * SCENE_CUT_GRID_SIZE;
+        const stripRgba = cutCtx.getImageData(0, 0, stripW, SCENE_CUT_GRID_SIZE).data;
+
+        for (let i = 0; i < count; i += 1) {
+          if (aborted || decoderError || mlError) break;
+          const item = batch[i];
+          const cutEval = sceneCutDetector.evaluateStripTile(
+            stripRgba,
+            stripW,
+            i,
+            item.timestampSec,
+          );
+          if (cutEval.isSceneCut) {
+            sceneCutTimestampsSec.push(item.timestampSec);
+          }
+
+          if (
+            sampler.shouldSample(
+              item.timestampSec,
+              cutEval.isSceneCut,
+              cutEval.spatialMad,
+            )
+          ) {
+            const canReuseStatic =
+              cutEval.isStaticVsLastSample &&
+              hasSentRealMlFrame &&
+              item.timestampSec - lastRealMlTimestampSec < STATIC_REUSE_HEARTBEAT_SEC;
+
+            const seq = sampledFrames;
+            sampledFrames += 1;
+            inFlightMlFrames += 1;
+
+            if (canReuseStatic) {
+              safePostPort({
+                type: 'staticReuse',
+                seq,
+                timestampSec: item.timestampSec,
+              });
+            } else {
+              drawRotatedVideoFrame(mlCtx, item.frame, mlW, mlH, rotation);
+              const bitmap = mlCanvas.transferToImageBitmap();
+              hasSentRealMlFrame = true;
+              lastRealMlTimestampSec = item.timestampSec;
+              sceneCutDetector.markSampledFrame();
+              port.postMessage(
+                {
+                  type: 'frame',
+                  seq,
+                  timestampSec: item.timestampSec,
+                  isSceneCut: cutEval.isSceneCut,
+                  bitmap,
+                } satisfies VideoToMlMessage,
+                [bitmap],
+              );
+            }
+          }
+        }
+      } catch (err) {
+        decoderError = err instanceof Error ? err : new Error(String(err));
+        wakeBackpressure();
+      } finally {
+        for (let i = 0; i < batch.length; i += 1) {
+          try {
+            batch[i].frame.close();
+          } catch {
+            // Already closed
+          }
+        }
+      }
+    };
+
     decoder = new VideoDecoder({
       output: (frame: VideoFrame) => {
+        let transferredToBatch = false;
         try {
           if (aborted || decoderError || mlError) return;
           const timestampSec = frame.timestamp / 1_000_000;
@@ -445,52 +566,32 @@ async function handleScanPass1(
             lastFrameTimestampSec = timestampSec;
           }
 
-          drawRotatedVideoFrame(
-            cutCtx,
+          // Luminance histogram & spatial MAD are mathematically invariant to 90/180/270° rotation
+          const tileIdx = pendingCutFrames.length;
+          cutCtx.drawImage(
             frame,
+            tileIdx * SCENE_CUT_GRID_SIZE,
+            0,
             SCENE_CUT_GRID_SIZE,
             SCENE_CUT_GRID_SIZE,
-            rotation,
           );
-          const cutRgba = cutCtx.getImageData(
-            0,
-            0,
-            SCENE_CUT_GRID_SIZE,
-            SCENE_CUT_GRID_SIZE,
-          ).data;
-          const cutEval = sceneCutDetector.evaluateFrame(cutRgba, timestampSec);
-          if (cutEval.isSceneCut) {
-            sceneCutTimestampsSec.push(timestampSec);
-          }
+          pendingCutFrames.push({ frame, timestampSec });
+          transferredToBatch = true;
 
+          // Flush frame 0 immediately to keep ML pipeline warm from t=0, then batch by 6
           if (
-            sampler.shouldSample(
-              timestampSec,
-              cutEval.isSceneCut,
-              cutEval.spatialMad,
-            )
+            !hasSentRealMlFrame ||
+            pendingCutFrames.length >= CUT_READBACK_BATCH_SIZE
           ) {
-            drawRotatedVideoFrame(mlCtx, frame, mlW, mlH, rotation);
-            const bitmap = mlCanvas.transferToImageBitmap();
-            const seq = sampledFrames;
-            sampledFrames += 1;
-            inFlightMlFrames += 1;
-            port.postMessage(
-              {
-                type: 'frame',
-                seq,
-                timestampSec,
-                isSceneCut: cutEval.isSceneCut,
-                bitmap,
-              } satisfies VideoToMlMessage,
-              [bitmap],
-            );
+            flushCutBatch(false);
           }
         } catch (err) {
           decoderError = err instanceof Error ? err : new Error(String(err));
           wakeBackpressure();
         } finally {
-          frame.close();
+          if (!transferredToBatch) {
+            frame.close();
+          }
         }
       },
       error: (err) => {
@@ -539,18 +640,22 @@ async function handleScanPass1(
     }
 
     if (aborted) {
+      flushCutBatch(true);
       throw new DOMException('Video scan cancelled', 'AbortError');
     }
     if (mlError) {
+      flushCutBatch(true);
       throw mlError;
     }
     if (decoderError) {
+      flushCutBatch(true);
       throw decoderError;
     }
 
     if (decoder.state === 'configured') {
       await decoder.flush();
     }
+    flushCutBatch(false);
 
     while (!aborted && !mlError && !decoderError && inFlightMlFrames > 0) {
       reportProgress(false);
@@ -594,6 +699,7 @@ async function handleScanPass1(
 
     workerScope.postMessage({ type: 'scanPass1Complete', id: req.id });
   } catch (err) {
+    closePendingCutFrames();
     const abortedFlag = aborted || isAbortError(err);
     const message = err instanceof Error ? err.message : String(err);
     if (!finishedSent) {
@@ -606,6 +712,7 @@ async function handleScanPass1(
       aborted: abortedFlag,
     });
   } finally {
+    closePendingCutFrames();
     activeCancels.delete(req.id);
     earlyCancelledIds.delete(req.id);
     if (decoder && decoder.state !== 'closed') {
@@ -649,16 +756,24 @@ async function handleExportPass2(
   let videoPacketSource: EncodedVideoPacketSource | null = null;
   let audioPacketSource: EncodedAudioPacketSource | null = null;
   let audioSampleSource: AudioSampleSource | null = null;
+  let audioPumpPromise: Promise<void> | null = null;
   let completedSuccessfully = false;
 
   let pipelineError: Error | null = null;
   let backpressureResolvers: Array<() => void> = [];
+  let audioWakeResolver: (() => void) | null = null;
 
   const wakeBackpressure = () => {
     if (backpressureResolvers.length === 0) return;
     const pending = backpressureResolvers;
     backpressureResolvers = [];
     for (const resolve of pending) resolve();
+  };
+
+  const wakeAudioPump = () => {
+    const fn = audioWakeResolver;
+    audioWakeResolver = null;
+    fn?.();
   };
 
   const waitForBackpressureRelief = (timeoutMs = 50): Promise<void> =>
@@ -679,12 +794,14 @@ async function handleExportPass2(
       pipelineError = err instanceof Error ? err : new Error(String(err));
     }
     wakeBackpressure();
+    wakeAudioPump();
   };
 
   const cancel = () => {
     if (aborted) return;
     aborted = true;
     wakeBackpressure();
+    wakeAudioPump();
   };
   activeCancels.set(req.id, cancel);
 
@@ -722,35 +839,47 @@ async function handleExportPass2(
       throw new Error('No decodable video track found in this file.');
     }
 
-    const decoderConfig = await videoTrack.getDecoderConfig();
-    if (!decoderConfig) {
+    const rawDecoderConfig = await videoTrack.getDecoderConfig();
+    if (!rawDecoderConfig) {
       throw new Error('Unable to determine video decoder configuration.');
     }
 
-    const decodeSupport = await VideoDecoder.isConfigSupported(decoderConfig);
-    if (!decodeSupport.supported) {
-      const codecLabel = (await videoTrack.getCodec()) ?? decoderConfig.codec;
+    const decoderConfig = await selectVideoDecoderConfig(rawDecoderConfig);
+    if (!decoderConfig) {
+      const codecLabel = (await videoTrack.getCodec()) ?? rawDecoderConfig.codec;
       throw new Error(
         `This browser cannot decode the video codec (${codecLabel}) via WebCodecs.`,
       );
     }
 
-    const rawDuration = await input
-      .computeDuration()
-      .catch(() => videoTrack.computeDuration().catch(() => req.scanResult.durationSec));
-    const displayW =
-      (await videoTrack.getDisplayWidth().catch(() => 0)) ||
-      (await videoTrack.getCodedWidth().catch(() => 0)) ||
-      req.scanResult.width ||
-      640;
-    const displayH =
-      (await videoTrack.getDisplayHeight().catch(() => 0)) ||
-      (await videoTrack.getCodedHeight().catch(() => 0)) ||
-      req.scanResult.height ||
-      360;
-    const rotation = await videoTrack.getRotation().catch((): Rotation => 0);
+    const [rawDuration, displayW, displayH, rotation, stats] = await Promise.all([
+      input
+        .computeDuration()
+        .catch(() => videoTrack.computeDuration().catch(() => req.scanResult.durationSec)),
+      videoTrack
+        .getDisplayWidth()
+        .catch(() => 0)
+        .then(
+          async (w) =>
+            w ||
+            (await videoTrack.getCodedWidth().catch(() => 0)) ||
+            req.scanResult.width ||
+            640,
+        ),
+      videoTrack
+        .getDisplayHeight()
+        .catch(() => 0)
+        .then(
+          async (h) =>
+            h ||
+            (await videoTrack.getCodedHeight().catch(() => 0)) ||
+            req.scanResult.height ||
+            360,
+        ),
+      videoTrack.getRotation().catch((): Rotation => 0),
+      videoTrack.computePacketStats(120).catch(() => null),
+    ]);
 
-    const stats = await videoTrack.computePacketStats(120).catch(() => null);
     const sourceFps =
       stats &&
       Number.isFinite(stats.averagePacketRate) &&
@@ -800,9 +929,28 @@ async function handleExportPass2(
       );
     }
 
+    const estimatedTotalFrames = Math.max(
+      1,
+      Math.round(Math.max(rawDuration, 1) * sourceFps),
+    );
+    // Use `fastStart: 'reserve'` on BufferTarget MP4s when duration is known so mdat
+    // is written once in-place (avoiding a 400+ MB finalization copy while keeping Fast Start).
+    const useReserveFastStart =
+      selected.container === 'mp4' && !req.fileHandle && rawDuration > 0;
+    const maxVideoPacketCount = Math.max(
+      2048,
+      Math.ceil(estimatedTotalFrames * 2.5) + 1024,
+    );
+    const maxAudioPacketCount = Math.max(
+      4096,
+      Math.ceil(Math.max(rawDuration, 1) * 200) + 2048,
+    );
+
     const outputFormat =
       selected.container === 'mp4'
-        ? new Mp4OutputFormat()
+        ? new Mp4OutputFormat(
+            useReserveFastStart ? { fastStart: 'reserve' } : undefined,
+          )
         : new WebMOutputFormat();
 
     const streamedToDisk = Boolean(req.fileHandle);
@@ -846,7 +994,10 @@ async function handleExportPass2(
     });
 
     videoPacketSource = new EncodedVideoPacketSource(selected.mediabunnyCodec);
-    output.addVideoTrack(videoPacketSource, { rotation: 0 });
+    output.addVideoTrack(videoPacketSource, {
+      rotation: 0,
+      ...(useReserveFastStart ? { maximumPacketCount: maxVideoPacketCount } : {}),
+    });
 
     let audioMode: ExportAudioMode = req.exportOptions.muteAudio ? 'muted' : 'none';
     let audioCodecName: string | null = null;
@@ -881,6 +1032,9 @@ async function handleExportPass2(
               languageCode: audioLang,
               name: audioName ?? undefined,
               decoderConfig: inAudioDecoderConfig,
+              ...(useReserveFastStart
+                ? { maximumPacketCount: maxAudioPacketCount }
+                : {}),
             });
             audioMode = 'passthrough';
             audioCodecName = inAudioCodec;
@@ -913,6 +1067,9 @@ async function handleExportPass2(
               output.addAudioTrack(audioSampleSource, {
                 languageCode: audioLang,
                 name: audioName ?? undefined,
+                ...(useReserveFastStart
+                  ? { maximumPacketCount: maxAudioPacketCount }
+                  : {}),
               });
               audioMode = 'transcoded_opus';
               audioCodecName = 'opus';
@@ -937,89 +1094,110 @@ async function handleExportPass2(
 
     await output.start();
 
+    // Concurrent background audio coroutine woken by video watermark (never blocks video decode/encode)
+    let audioTargetSec = 0.5;
+    let audioDrainAll = false;
     let sentFirstAudioMeta = false;
     let audioSawKeyPacket = false;
     let lastAudioMaxTs = -Infinity;
 
-    const pumpAudioUpTo = async (targetSec: number): Promise<void> => {
-      if (aborted || pipelineError) return;
+    const runAudioPumpLoop = async (): Promise<void> => {
+      if (!audioPacketSource && !audioSampleSource) return;
+      while (!aborted && !pipelineError) {
+        let progressed = false;
 
-      if (audioPacketSource && pendingAudioPacketIter) {
-        while (bufferedAudioPacket && bufferedAudioPacket.timestamp <= targetSec) {
-          if (aborted || pipelineError) return;
-          const pkt = bufferedAudioPacket;
-          bufferedAudioPacket = null;
+        if (audioPacketSource && pendingAudioPacketIter) {
+          while (
+            bufferedAudioPacket &&
+            (audioDrainAll || bufferedAudioPacket.timestamp <= audioTargetSec)
+          ) {
+            if (aborted || pipelineError) return;
+            progressed = true;
+            const pkt = bufferedAudioPacket;
+            bufferedAudioPacket = null;
 
-          let shouldAdd = true;
-          if (!audioSawKeyPacket) {
-            if (pkt.type !== 'key') {
+            let shouldAdd = true;
+            if (!audioSawKeyPacket) {
+              if (pkt.type !== 'key') {
+                shouldAdd = false;
+              } else {
+                audioSawKeyPacket = true;
+              }
+            } else if (pkt.type === 'key' && pkt.timestamp < lastAudioMaxTs) {
               shouldAdd = false;
-            } else {
-              audioSawKeyPacket = true;
             }
-          } else if (pkt.type === 'key' && pkt.timestamp < lastAudioMaxTs) {
-            shouldAdd = false;
-          }
 
-          if (shouldAdd) {
-            lastAudioMaxTs = Math.max(lastAudioMaxTs, pkt.timestamp);
-            const meta =
-              !sentFirstAudioMeta && audioDecoderConfigForMeta
-                ? { decoderConfig: audioDecoderConfigForMeta }
-                : undefined;
-            if (meta) sentFirstAudioMeta = true;
-            await audioPacketSource.add(pkt, meta);
-          }
+            if (shouldAdd) {
+              lastAudioMaxTs = Math.max(lastAudioMaxTs, pkt.timestamp);
+              const meta =
+                !sentFirstAudioMeta && audioDecoderConfigForMeta
+                  ? { decoderConfig: audioDecoderConfigForMeta }
+                  : undefined;
+              if (meta) sentFirstAudioMeta = true;
+              await audioPacketSource.add(pkt, meta);
+            }
 
-          const nextStep = await pendingAudioPacketIter.next();
-          if (nextStep.done) {
-            pendingAudioPacketIter = null;
-            break;
+            const nextStep = await pendingAudioPacketIter.next();
+            if (nextStep.done) {
+              pendingAudioPacketIter = null;
+              break;
+            }
+            bufferedAudioPacket = nextStep.value;
           }
-          bufferedAudioPacket = nextStep.value;
+          if (!pendingAudioPacketIter) break;
+        } else if (audioSampleSource && pendingAudioSampleIter) {
+          while (
+            bufferedAudioSample &&
+            (audioDrainAll || bufferedAudioSample.timestamp <= audioTargetSec)
+          ) {
+            if (aborted || pipelineError) return;
+            progressed = true;
+            const sample = bufferedAudioSample;
+            bufferedAudioSample = null;
+            try {
+              await audioSampleSource.add(sample);
+            } finally {
+              sample.close();
+            }
+
+            const nextStep = await pendingAudioSampleIter.next();
+            if (nextStep.done) {
+              pendingAudioSampleIter = null;
+              break;
+            }
+            bufferedAudioSample = nextStep.value;
+          }
+          if (!pendingAudioSampleIter) break;
+        } else {
+          break;
         }
-      } else if (audioSampleSource && pendingAudioSampleIter) {
-        while (bufferedAudioSample && bufferedAudioSample.timestamp <= targetSec) {
-          if (aborted || pipelineError) return;
-          const sample = bufferedAudioSample;
-          bufferedAudioSample = null;
-          try {
-            await audioSampleSource.add(sample);
-          } finally {
-            sample.close();
-          }
 
-          const nextStep = await pendingAudioSampleIter.next();
-          if (nextStep.done) {
-            pendingAudioSampleIter = null;
-            break;
-          }
-          bufferedAudioSample = nextStep.value;
+        if (audioDrainAll) break;
+        if (!progressed) {
+          await new Promise<void>((resolve) => {
+            audioWakeResolver = resolve;
+          });
         }
       }
     };
 
+    audioPumpPromise = runAudioPumpLoop().catch((err) => {
+      recordError(err);
+    });
+
     const compositorCanvas = new OffscreenCanvas(outW, outH);
     compositor = new BlurCompositor(compositorCanvas);
-
-    let rotatedCanvas: OffscreenCanvas | null = null;
-    let rotatedCtx: OffscreenCanvasRenderingContext2D | null = null;
-    if (rotation !== 0) {
-      rotatedCanvas = new OffscreenCanvas(displayW, displayH);
-      rotatedCtx = rotatedCanvas.getContext('2d');
-      if (!rotatedCtx) {
-        throw new Error('Failed to create 2D context for rotated video export.');
-      }
-    }
+    const trackIndex = new PreparedTrackIndex(
+      req.scanResult,
+      req.exportOptions.renderConfig,
+    );
+    const canZeroCopyPassthrough =
+      !downscaled && !adjustedOddDimensions && rotation === 0;
 
     const defaultFrameDurationSec = 1 / Math.max(1, sourceFps);
     const defaultFrameDurationUs = Math.max(
       1,
       Math.round(defaultFrameDurationSec * 1_000_000),
-    );
-    const estimatedTotalFrames = Math.max(
-      1,
-      Math.round(Math.max(rawDuration, 1) * sourceFps),
     );
     const sortedSceneCuts = [...req.scanResult.sceneCutTimestampsSec].sort(
       (a, b) => a - b,
@@ -1033,8 +1211,9 @@ async function handleExportPass2(
     let lastEncodedTimestampUs = -1;
     let lastVideoTimestampSec = 0;
     let lastKeyFrameSec = -Infinity;
-    let activeRenderer: 'webgl2' | 'canvas2d' = 'webgl2';
-    let lastAudioPumpVideoSec = -Infinity;
+    let activeRenderer: 'webgl2' | 'canvas2d' = compositor.isWebGL2Active
+      ? 'webgl2'
+      : 'canvas2d';
     let lastProgressAt = 0;
     const exportStartMs = performance.now();
 
@@ -1152,42 +1331,9 @@ async function handleExportPass2(
             nextSceneCutIdx += 1;
           }
 
-          const regions = resolveBlurRegionsForFrame(
-            req.scanResult,
-            req.exportOptions.renderConfig,
-            timestampSec,
-          );
-
-          if (rotation !== 0 && rotatedCanvas && rotatedCtx) {
-            drawRotatedVideoFrame(
-              rotatedCtx,
-              frame,
-              displayW,
-              displayH,
-              rotation,
-            );
-            activeRenderer = compositor.render(
-              rotatedCanvas,
-              regions,
-              req.exportOptions.renderConfig,
-              {
-                width: outW,
-                height: outH,
-                referenceHeight: displayH,
-              },
-            );
-          } else {
-            activeRenderer = compositor.render(
-              frame,
-              regions,
-              req.exportOptions.renderConfig,
-              {
-                width: outW,
-                height: outH,
-                referenceHeight: displayH,
-              },
-            );
-          }
+          const regions = trackIndex.resolveForTimestamp(timestampSec, {
+            deferMaskBlendToGpu: compositor.isWebGL2Active,
+          });
 
           const keyFrame =
             encodedInputFrames === 0 ||
@@ -1197,6 +1343,39 @@ async function handleExportPass2(
           if (keyFrame) {
             lastKeyFrameSec = timestampSec;
           }
+
+          // Zero-copy fast path for unblurred frames: skip WebGL2 upload, shaders & YUV->RGB->YUV round-trip
+          if (
+            regions.length === 0 &&
+            canZeroCopyPassthrough &&
+            (frame.displayWidth || frame.codedWidth) === outW &&
+            (frame.displayHeight || frame.codedHeight) === outH
+          ) {
+            const passthroughFrame = new VideoFrame(frame, {
+              timestamp: tsUs,
+              duration: durationUs,
+            });
+            try {
+              encoder.encode(passthroughFrame, { keyFrame });
+            } finally {
+              passthroughFrame.close();
+            }
+            encodedInputFrames += 1;
+            return;
+          }
+
+          // Pure-GPU WebGL2 compositing with direct shader rotation (zero full-res 2D rotatedCanvas copy!)
+          activeRenderer = compositor.render(
+            frame,
+            regions,
+            req.exportOptions.renderConfig,
+            {
+              width: outW,
+              height: outH,
+              referenceHeight: displayH,
+              rotation,
+            },
+          );
 
           const outFrame = new VideoFrame(compositor.outputCanvas, {
             timestamp: tsUs,
@@ -1257,9 +1436,9 @@ async function handleExportPass2(
       decoder.decode(packet.toEncodedVideoChunk());
 
       const pumpAnchorSec = Math.max(lastVideoTimestampSec, packet.timestamp);
-      if (pumpAnchorSec - lastAudioPumpVideoSec >= 0.25) {
-        lastAudioPumpVideoSec = pumpAnchorSec;
-        await pumpAudioUpTo(pumpAnchorSec + 0.5);
+      if (pumpAnchorSec + 0.5 > audioTargetSec + 0.25) {
+        audioTargetSec = pumpAnchorSec + 0.5;
+        wakeAudioPump();
       }
 
       reportProgress(false);
@@ -1303,7 +1482,13 @@ async function handleExportPass2(
       detail: `Finalizing ${selected.container.toUpperCase()} container…`,
     });
 
-    await pumpAudioUpTo(Infinity);
+    audioDrainAll = true;
+    audioTargetSec = Infinity;
+    wakeAudioPump();
+    if (audioPumpPromise) {
+      await audioPumpPromise;
+      audioPumpPromise = null;
+    }
     audioPacketSource?.close();
     audioSampleSource?.close();
 
@@ -1389,6 +1574,11 @@ async function handleExportPass2(
   } finally {
     activeCancels.delete(req.id);
     earlyCancelledIds.delete(req.id);
+    aborted = true;
+    wakeAudioPump();
+    if (audioPumpPromise) {
+      await audioPumpPromise.catch(() => {});
+    }
     if (bufferedAudioSample) {
       try {
         bufferedAudioSample.close();

@@ -36,6 +36,9 @@ function getRfDetrInputSize(tier: QualityTier): number {
   return tier === 'high' ? 432 : 312;
 }
 
+const MASK_LOGIT_LO = Math.log(0.35 / 0.65); // ≈ -0.6190392084
+const MASK_LOGIT_HI = Math.log(0.65 / 0.35); // ≈ +0.6190392084
+
 function extractCompactMaskForBox(
   masksData: Float32Array,
   queryIndex: number,
@@ -61,34 +64,53 @@ function extractCompactMaskForBox(
 
   const alphaData = new Uint8Array(outW * outH);
   const queryOffset = queryIndex * maskH * maskW;
+  const maxX = maskW - 1;
+  const maxY = maskH - 1;
+
+  // Hoist X coordinate bilinear interpolation lookup across rows
+  const x0Arr = new Int32Array(outW);
+  const x1Arr = new Int32Array(outW);
+  const txArr = new Float32Array(outW);
+  for (let x = 0; x < outW; x += 1) {
+    const nx = bbox[0] + ((x + 0.5) / outW) * bbox[2];
+    const mx = clamp01(nx) * maxX;
+    const x0 = Math.floor(mx);
+    x0Arr[x] = x0;
+    x1Arr[x] = x0 < maxX ? x0 + 1 : maxX;
+    txArr[x] = mx - x0;
+  }
 
   for (let y = 0; y < outH; y += 1) {
     const ny = bbox[1] + ((y + 0.5) / outH) * bbox[3];
-    const my = clamp01(ny) * (maskH - 1);
+    const my = clamp01(ny) * maxY;
     const y0 = Math.floor(my);
-    const y1 = Math.min(maskH - 1, y0 + 1);
+    const y1 = y0 < maxY ? y0 + 1 : maxY;
     const ty = my - y0;
+    const invTy = 1 - ty;
+    const row0 = queryOffset + y0 * maskW;
+    const row1 = queryOffset + y1 * maskW;
+    const dstRow = y * outW;
 
     for (let x = 0; x < outW; x += 1) {
-      const nx = bbox[0] + ((x + 0.5) / outW) * bbox[2];
-      const mx = clamp01(nx) * (maskW - 1);
-      const x0 = Math.floor(mx);
-      const x1 = Math.min(maskW - 1, x0 + 1);
-      const tx = mx - x0;
+      const x0 = x0Arr[x];
+      const x1 = x1Arr[x];
+      const tx = txArr[x];
+      const invTx = 1 - tx;
 
-      const v00 = masksData[queryOffset + y0 * maskW + x0];
-      const v10 = masksData[queryOffset + y0 * maskW + x1];
-      const v01 = masksData[queryOffset + y1 * maskW + x0];
-      const v11 = masksData[queryOffset + y1 * maskW + x1];
+      const top = masksData[row0 + x0] * invTx + masksData[row0 + x1] * tx;
+      const bot = masksData[row1 + x0] * invTx + masksData[row1 + x1] * tx;
+      const logit = top * invTy + bot * ty;
 
-      const top = v00 * (1 - tx) + v10 * tx;
-      const bot = v01 * (1 - tx) + v11 * tx;
-      const logit = top * (1 - ty) + bot * ty;
+      // Exact monotonic cutoff: skips Math.exp() on >95% of mask pixels with bit-exact output
+      if (logit <= MASK_LOGIT_LO) continue;
+      if (logit >= MASK_LOGIT_HI) {
+        alphaData[dstRow + x] = 255;
+        continue;
+      }
+
       const prob = sigmoid(logit);
-
-      // Soft ramp between 0.35 and 0.65 for clean anti-aliased silhouettes
       const alpha = clamp01((prob - 0.35) / 0.3);
-      alphaData[y * outW + x] = Math.round(alpha * 255);
+      alphaData[dstRow + x] = Math.round(alpha * 255);
     }
   }
 
@@ -178,15 +200,22 @@ export async function detectPersonsRfDetrSeg(
   backend: ExecutionBackend;
   fromCache: boolean;
 }> {
-  const modelId: ModelId = tier === 'high' ? 'person-seg-high' : 'person-seg-lite';
+  const baseModelId: ModelId = tier === 'high' ? 'person-seg-high' : 'person-seg-lite';
+  const modelId = await runtime.resolveModelId(baseModelId);
   const inputSize = getRfDetrInputSize(tier);
   const rgba = resizeDirectRgba(source, inputSize, inputSize);
-  const nchw = rgbaToNchwFloat32(rgba, inputSize, inputSize, {
-    order: 'rgb',
-    scale: 1 / 255,
-    mean: [0.485, 0.456, 0.406],
-    std: [0.229, 0.224, 0.225],
-  });
+  const nchw = rgbaToNchwFloat32(
+    rgba,
+    inputSize,
+    inputSize,
+    {
+      order: 'rgb',
+      scale: 1 / 255,
+      mean: [0.485, 0.456, 0.406],
+      std: [0.229, 0.224, 0.225],
+    },
+    `rfdetr_${inputSize}`,
+  );
 
   const { outputs, backend, fromCache } = await runtime.runSession(
     modelId,

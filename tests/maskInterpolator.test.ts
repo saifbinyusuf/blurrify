@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveBlurRegionsForFrame } from '../src/render/filterTracks';
+import {
+  PreparedTrackIndex,
+  resolveBlurRegionsForFrame,
+} from '../src/render/filterTracks';
 import {
   buildVideoExportOptions,
   computeTimelineDetectionDensity,
@@ -234,6 +237,21 @@ describe('interpolateTrackKeyframe and resolveBlurRegionsForFrame', () => {
     // Scene cut at 2.2s prevents forward pad bleeding from shot 1
     expect(resolveBlurRegionsForFrame(scan, renderConfig, 2.19)).toHaveLength(1);
     expect(resolveBlurRegionsForFrame(scan, renderConfig, 2.2)).toHaveLength(0);
+
+    // PreparedTrackIndex matches monotonic & random seeks and defers mask blending to GPU cleanly
+    const index = new PreparedTrackIndex(scan, renderConfig);
+    expect(index.activeTrackCount).toBe(1);
+    const gpuMid = index.resolveForTimestamp(1.25, { deferMaskBlendToGpu: true });
+    expect(gpuMid).toHaveLength(1);
+    expect(gpuMid[0].mask).toBeUndefined();
+    expect(gpuMid[0].gpuMaskBlend).toBeDefined();
+    expect(gpuMid[0].gpuMaskBlend!.alpha).toBeCloseTo(0.5, 5);
+    expect(gpuMid[0].gpuMaskBlend!.prevMask).toBe(track.keyframes[0].mask);
+    expect(gpuMid[0].gpuMaskBlend!.nextMask).toBe(track.keyframes[1].mask);
+    // Random backward seek resets sweep cursor cleanly
+    const seekBack = index.resolveForTimestamp(1.0, { deferMaskBlendToGpu: true });
+    expect(seekBack).toHaveLength(1);
+    expect(seekBack[0].mask).toBe(track.keyframes[0].mask);
   });
 });
 

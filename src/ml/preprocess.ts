@@ -20,9 +20,12 @@ const canvas2dCache = new Map<
   string,
   { canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D }
 >();
-const MAX_CACHED_CANVASES = 8;
+const MAX_CACHED_CANVASES = 10;
 
-function createCanvas2D(width: number, height: number): {
+export function getCachedCanvas2D(
+  width: number,
+  height: number,
+): {
   canvas: OffscreenCanvas;
   ctx: OffscreenCanvasRenderingContext2D;
 } {
@@ -122,37 +125,54 @@ export function resizeDirectRgba(
   if (isRgbaImage(source)) {
     return bilinearSampleRegion(source, 0, 0, source.width, source.height, dstW, dstH);
   }
-  const { ctx } = createCanvas2D(dstW, dstH);
+  const { ctx } = getCachedCanvas2D(dstW, dstH);
   ctx.drawImage(source, 0, 0, dstW, dstH);
   return ctx.getImageData(0, 0, dstW, dstH).data;
 }
 
 /**
- * Scales source proportionally to fit inside targetW x targetH anchored at (0, 0)
- * and fills right/bottom padding with opaque black (matches YuNet & NudeNet).
+ * Scales source (or an optional normalized sub-region `sourceRect`) proportionally
+ * to fit inside targetW x targetH anchored at (0, 0) and fills right/bottom padding
+ * with opaque black (matches YuNet, SCRFD & NudeNet).
+ *
+ * Passing `sourceRect` avoids an intermediate CPU canvas readback + pure-JS double-resample.
  */
 export function fitAndPadBottomRightRgba(
   source: FrameSource,
   targetW: number,
   targetH: number,
+  sourceRect?: NormalizedBox,
 ): {
   rgba: Uint8ClampedArray;
   scaledW: number;
   scaledH: number;
   scale: number;
 } {
-  const { width: srcW, height: srcH } = getSourceDimensions(source);
-  const scale = Math.min(targetW / Math.max(1, srcW), targetH / Math.max(1, srcH));
-  const scaledW = Math.max(1, Math.min(targetW, Math.round(srcW * scale)));
-  const scaledH = Math.max(1, Math.min(targetH, Math.round(srcH * scale)));
+  const { width: fullW, height: fullH } = getSourceDimensions(source);
+  const sx = sourceRect
+    ? Math.max(0, Math.min(fullW - 1, Math.floor(sourceRect[0] * fullW)))
+    : 0;
+  const sy = sourceRect
+    ? Math.max(0, Math.min(fullH - 1, Math.floor(sourceRect[1] * fullH)))
+    : 0;
+  const sw = sourceRect
+    ? Math.max(1, Math.min(fullW - sx, Math.ceil(sourceRect[2] * fullW)))
+    : fullW;
+  const sh = sourceRect
+    ? Math.max(1, Math.min(fullH - sy, Math.ceil(sourceRect[3] * fullH)))
+    : fullH;
+
+  const scale = Math.min(targetW / Math.max(1, sw), targetH / Math.max(1, sh));
+  const scaledW = Math.max(1, Math.min(targetW, Math.round(sw * scale)));
+  const scaledH = Math.max(1, Math.min(targetH, Math.round(sh * scale)));
 
   if (isRgbaImage(source)) {
     const rgba = bilinearSampleRegion(
       source,
-      0,
-      0,
-      srcW,
-      srcH,
+      sx,
+      sy,
+      sw,
+      sh,
       targetW,
       targetH,
       0,
@@ -163,10 +183,14 @@ export function fitAndPadBottomRightRgba(
     return { rgba, scaledW, scaledH, scale };
   }
 
-  const { ctx } = createCanvas2D(targetW, targetH);
+  const { ctx } = getCachedCanvas2D(targetW, targetH);
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, targetW, targetH);
-  ctx.drawImage(source, 0, 0, scaledW, scaledH);
+  if (sourceRect) {
+    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, scaledW, scaledH);
+  } else {
+    ctx.drawImage(source, 0, 0, scaledW, scaledH);
+  }
   return {
     rgba: ctx.getImageData(0, 0, targetW, targetH).data,
     scaledW,
@@ -200,7 +224,7 @@ export function cropAndResizeRgba(
     return bilinearSampleRegion(source, sx, sy, sw, sh, dstW, dstH);
   }
 
-  const { ctx } = createCanvas2D(dstW, dstH);
+  const { ctx } = getCachedCanvas2D(dstW, dstH);
   ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dstW, dstH);
   return ctx.getImageData(0, 0, dstW, dstH).data;
 }
@@ -232,7 +256,7 @@ export function extractSubRegionRgba(
     };
   }
 
-  const { ctx } = createCanvas2D(dw, dh);
+  const { ctx } = getCachedCanvas2D(dw, dh);
   ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dw, dh);
   return {
     data: ctx.getImageData(0, 0, dw, dh).data,
@@ -279,7 +303,7 @@ export function cropPersonUpperBodyRgba(
     };
   }
 
-  const { ctx } = createCanvas2D(dstSize, dstSize);
+  const { ctx } = getCachedCanvas2D(dstSize, dstSize);
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, dstSize, dstSize);
   ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dstSize, dstSize);
@@ -297,6 +321,92 @@ export interface NchwConvertOptions {
   std?: [number, number, number];
 }
 
+interface NormalizationLuts {
+  lut0: Float32Array;
+  lut1: Float32Array;
+  lut2: Float32Array;
+}
+
+const lutCache = new Map<string, NormalizationLuts>();
+
+function getNormalizationLuts(options: NchwConvertOptions): NormalizationLuts {
+  const scale = options.scale ?? 1;
+  const mean = options.mean ?? [0, 0, 0];
+  const std = options.std ?? [1, 1, 1];
+  const key = `${scale}|${mean[0]},${mean[1]},${mean[2]}|${std[0]},${std[1]},${std[2]}`;
+  const existing = lutCache.get(key);
+  if (existing) return existing;
+
+  const lut0 = new Float32Array(256);
+  const lut1 = new Float32Array(256);
+  const lut2 = new Float32Array(256);
+  const invS0 = 1 / std[0];
+  const invS1 = 1 / std[1];
+  const invS2 = 1 / std[2];
+
+  for (let v = 0; v < 256; v += 1) {
+    const s = v * scale;
+    lut0[v] = (s - mean[0]) * invS0;
+    lut1[v] = (s - mean[1]) * invS1;
+    lut2[v] = (s - mean[2]) * invS2;
+  }
+
+  const entry = { lut0, lut1, lut2 };
+  if (lutCache.size > 32) {
+    lutCache.clear();
+  }
+  lutCache.set(key, entry);
+  return entry;
+}
+
+const scratchNchwPool = new Map<string, Float32Array>();
+
+/**
+ * Returns a reusable worker-local Float32Array scratch buffer to prevent
+ * multi-megabyte GC churn during video scanning.
+ */
+export function getScratchNchwBuffer(key: string, length: number): Float32Array {
+  const existing = scratchNchwPool.get(key);
+  if (existing && existing.length === length) {
+    return existing;
+  }
+  const fresh = new Float32Array(length);
+  scratchNchwPool.set(key, fresh);
+  return fresh;
+}
+
+/**
+ * Converts interleaved RGBA uint8 pixels into a contiguous NCHW Float32Array slice
+ * written directly into `out` starting at `offset` (used for zero-GC single & batched inference).
+ */
+export function rgbaToNchwFloat32Into(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  options: NchwConvertOptions,
+  out: Float32Array,
+  offset = 0,
+): Float32Array {
+  const planeSize = width * height;
+  const isBgr = options.order === 'bgr';
+  const c0Idx = isBgr ? 2 : 0;
+  const c1Idx = 1;
+  const c2Idx = isBgr ? 0 : 2;
+  const { lut0, lut1, lut2 } = getNormalizationLuts(options);
+
+  const off0 = offset;
+  const off1 = offset + planeSize;
+  const off2 = offset + planeSize * 2;
+
+  for (let i = 0, p = 0; i < planeSize; i += 1, p += 4) {
+    out[off0 + i] = lut0[rgba[p + c0Idx]];
+    out[off1 + i] = lut1[rgba[p + c1Idx]];
+    out[off2 + i] = lut2[rgba[p + c2Idx]];
+  }
+
+  return out;
+}
+
 /**
  * Converts interleaved RGBA uint8 pixels into a contiguous NCHW Float32Array `[1, 3, H, W]`.
  * `mean` and `std` are applied after scaling in the chosen `order`.
@@ -306,33 +416,13 @@ export function rgbaToNchwFloat32(
   width: number,
   height: number,
   options: NchwConvertOptions,
+  scratchKey?: string,
 ): Float32Array {
-  const planeSize = width * height;
-  const out = new Float32Array(3 * planeSize);
-  const scale = options.scale ?? 1;
-  const mean = options.mean ?? [0, 0, 0];
-  const std = options.std ?? [1, 1, 1];
-  const isBgr = options.order === 'bgr';
-
-  const c0Idx = isBgr ? 2 : 0;
-  const c1Idx = 1;
-  const c2Idx = isBgr ? 0 : 2;
-
-  const m0 = mean[0];
-  const m1 = mean[1];
-  const m2 = mean[2];
-  const invS0 = 1 / std[0];
-  const invS1 = 1 / std[1];
-  const invS2 = 1 / std[2];
-
-  for (let i = 0; i < planeSize; i += 1) {
-    const p = i * 4;
-    out[i] = (rgba[p + c0Idx] * scale - m0) * invS0;
-    out[planeSize + i] = (rgba[p + c1Idx] * scale - m1) * invS1;
-    out[planeSize * 2 + i] = (rgba[p + c2Idx] * scale - m2) * invS2;
-  }
-
-  return out;
+  const totalLen = 3 * width * height;
+  const out = scratchKey
+    ? getScratchNchwBuffer(scratchKey, totalLen)
+    : new Float32Array(totalLen);
+  return rgbaToNchwFloat32Into(rgba, width, height, options, out, 0);
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {

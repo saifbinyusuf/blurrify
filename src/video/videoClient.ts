@@ -4,6 +4,7 @@ import type {
   PresetMode,
   QualityTier,
   ScanResult,
+  StrictnessLevel,
   VideoExportResult,
   VideoScanResult,
   WorkerProgressEvent,
@@ -129,6 +130,8 @@ class VideoClient {
       tier: QualityTier;
       temporalPaddingSec: number;
       sampleFpsOverride?: number;
+      autoConvert?: boolean;
+      strictness?: StrictnessLevel;
       onProgress?: (event: WorkerProgressEvent) => void;
       signal?: AbortSignal;
     },
@@ -168,6 +171,8 @@ class VideoClient {
         preset: options.preset,
         tier: options.tier,
         temporalPaddingSec: options.temporalPaddingSec,
+        autoConvert: options.autoConvert,
+        strictness: options.strictness,
         onProgress: options.onProgress,
         signal: linkedAbort.signal,
       })

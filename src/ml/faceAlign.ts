@@ -1,6 +1,7 @@
 import type { NormalizedBox } from './nms';
 import {
   cropAndResizeRgba,
+  getCachedCanvas2D,
   type FrameSource,
   type RgbaImage,
 } from './preprocess';
@@ -116,16 +117,9 @@ export function cropAlignedFaceRgba(
     return cropAndResizeRgba(source, bbox, dstSize, dstSize, expandFactor);
   }
 
-  const canvas = new OffscreenCanvas(dstSize, dstSize);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
-    return cropAndResizeRgba(source, bbox, dstSize, dstSize, expandFactor);
-  }
-
+  const { ctx } = getCachedCanvas2D(dstSize, dstSize);
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, dstSize, dstSize);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
 
   const scale = dstSize / side;
   ctx.save();

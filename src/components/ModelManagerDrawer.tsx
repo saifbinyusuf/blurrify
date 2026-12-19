@@ -402,6 +402,10 @@ export function ModelManagerDrawer({
                       <p className="mt-1 text-[11px] leading-snug text-muted">
                         {model.notes}
                       </p>
+                      <p className="mt-1 text-[11px] text-muted">
+                        {t('modelsDialog.upstreamLabel')}:{' '}
+                        <code className="break-all">{model.upstreamRepo}</code>
+                      </p>
                     </div>
 
                     <span

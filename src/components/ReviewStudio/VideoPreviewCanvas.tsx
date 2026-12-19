@@ -172,6 +172,7 @@ export function VideoPreviewCanvas({
         scanResultRef.current,
         renderConfigRef.current,
         safeTime,
+        { deferMaskBlendToGpu: compositorRef.current.isWebGL2Active },
       );
       const dims = computePreviewDimensions(
         video.videoWidth,

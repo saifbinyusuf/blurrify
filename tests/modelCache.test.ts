@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ORT_RUNTIME_CACHE_NAME,
   clearModelCache,
   computeSha256Hex,
   deleteCachedModel,
   fetchModelManifest,
   getCacheStatus,
   loadModelBytes,
+  warmOrtRuntimeCache,
 } from '../src/storage/modelCache';
 import type { ModelManifest } from '../src/types/pipeline';
 
@@ -224,5 +226,27 @@ describe('modelCache', () => {
     await expect(
       loadModelBytes('yunet-2023mar', { manifest, signal: controller.signal }),
     ).rejects.toThrow();
+  });
+
+  it('warms ORT runtime cache only when online and skips already-cached assets', async () => {
+    const fetchSpy = vi.fn(async () => new Response('wasm-data', { status: 200 }));
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+    vi.stubGlobal('navigator', { onLine: false });
+    try {
+      await warmOrtRuntimeCache(undefined, 'wasm');
+      expect(fetchSpy).toHaveBeenCalledTimes(0);
+
+      vi.stubGlobal('navigator', { onLine: true });
+      await warmOrtRuntimeCache(undefined, 'wasm');
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(mockStores.get(ORT_RUNTIME_CACHE_NAME)?.size).toBe(2);
+
+      // Subsequent call hits cache with zero extra fetches
+      await warmOrtRuntimeCache(undefined, 'wasm');
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

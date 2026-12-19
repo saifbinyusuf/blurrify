@@ -80,7 +80,7 @@ export type TelemetryEventMap = {
     duration_bucket: DurationBucket;
     resolution_bucket: ResolutionBucket;
     audio_muted: boolean;
-    realtime_ratio_bucket: string;
+    realtime_ratio_bucket: RealtimeRatioBucket;
   };
   image_converted: {
     mode: PresetMode;
@@ -89,16 +89,201 @@ export type TelemetryEventMap = {
   };
 };
 
+export interface AnalyticsEnv {
+  VITE_UMAMI_WEBSITE_ID?: string;
+  VITE_UMAMI_SCRIPT_URL?: string;
+  VITE_CF_BEACON_TOKEN?: string;
+}
+
+const DEFAULT_UMAMI_SCRIPT_URL = 'https://cloud.umami.is/script.js';
+const CLOUDFLARE_BEACON_SCRIPT_URL = 'https://static.cloudflareinsights.com/beacon.min.js';
+
+const ALLOWED_EVENT_KEYS: { [K in keyof TelemetryEventMap]: ReadonlySet<string> } = {
+  model_loaded: new Set(['model_group', 'tier', 'cached', 'backend']),
+  scan_completed: new Set(['media_type', 'mode', 'tier', 'duration_bucket', 'backend']),
+  video_converted: new Set([
+    'mode',
+    'strictness',
+    'blur_style',
+    'duration_bucket',
+    'resolution_bucket',
+    'audio_muted',
+    'realtime_ratio_bucket',
+  ]),
+  image_converted: new Set(['mode', 'blur_style', 'batch_size_bucket']),
+};
+
+const reportedModelLoads = new Set<string>();
+let analyticsInitialized = false;
+
+export function isDoNotTrackEnabled(): boolean {
+  if (typeof navigator === 'undefined' && typeof window === 'undefined') {
+    return false;
+  }
+  const nav =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { msDoNotTrack?: string })
+      : undefined;
+  const win =
+    typeof window !== 'undefined'
+      ? (window as Window & { doNotTrack?: string })
+      : undefined;
+  return nav?.doNotTrack === '1' || win?.doNotTrack === '1' || nav?.msDoNotTrack === '1';
+}
+
+function isSafeStringValue(value: string): boolean {
+  if (value.length > 64) return false;
+  const lower = value.toLowerCase();
+  if (
+    lower.includes('data:') ||
+    lower.includes('blob:') ||
+    lower.includes('http://') ||
+    lower.includes('https://') ||
+    value.includes('/') ||
+    value.includes('\\')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function sanitizeEventPayload<K extends keyof TelemetryEventMap>(
+  eventName: K,
+  payload: TelemetryEventMap[K],
+): Record<string, string | number | boolean> {
+  const allowed = ALLOWED_EVENT_KEYS[eventName];
+  const sanitized: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(payload as Record<string, unknown>)) {
+    if (!allowed.has(key)) continue;
+    if (typeof value === 'boolean') {
+      sanitized[key] = value;
+    } else if (typeof value === 'number') {
+      if (Number.isFinite(value)) {
+        sanitized[key] = value;
+      }
+    } else if (typeof value === 'string' && isSafeStringValue(value)) {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+}
+
+function parseHttpsUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function resetTelemetrySessionForTests(): void {
+  reportedModelLoads.clear();
+  analyticsInitialized = false;
+}
+
 /**
- * Privacy-safe Umami event dispatcher. Silently no-ops when offline, blocked, or unconfigured.
+ * Optionally injects Umami Cloud and Cloudflare Web Analytics scripts when configured,
+ * online, and Do Not Track is not enabled. Never sets crossOrigin so COEP: credentialless
+ * does not block third-party analytics scripts lacking CORP/ACAO headers.
+ */
+export function initAnalytics(
+  envOverride?: AnalyticsEnv,
+): { umami: boolean; cloudflare: boolean } {
+  const result = { umami: false, cloudflare: false };
+  if (
+    typeof document === 'undefined' ||
+    typeof window === 'undefined' ||
+    typeof navigator === 'undefined'
+  ) {
+    return result;
+  }
+  if (!navigator.onLine || isDoNotTrackEnabled()) {
+    return result;
+  }
+  if (analyticsInitialized && !envOverride) {
+    return result;
+  }
+
+  try {
+    const env: AnalyticsEnv = envOverride ?? {
+      VITE_UMAMI_WEBSITE_ID: import.meta.env.VITE_UMAMI_WEBSITE_ID,
+      VITE_UMAMI_SCRIPT_URL: import.meta.env.VITE_UMAMI_SCRIPT_URL,
+      VITE_CF_BEACON_TOKEN: import.meta.env.VITE_CF_BEACON_TOKEN,
+    };
+
+    const websiteId = env.VITE_UMAMI_WEBSITE_ID?.trim() ?? '';
+    const rawUmamiUrl = env.VITE_UMAMI_SCRIPT_URL?.trim() || DEFAULT_UMAMI_SCRIPT_URL;
+    const umamiUrl = parseHttpsUrl(rawUmamiUrl);
+    if (
+      websiteId &&
+      umamiUrl &&
+      !document.querySelector('script[data-blurrify-analytics="umami"]')
+    ) {
+      const script = document.createElement('script');
+      script.async = true;
+      script.defer = true;
+      script.src = umamiUrl;
+      script.dataset.websiteId = websiteId;
+      script.dataset.doNotTrack = 'true';
+      script.dataset.blurrifyAnalytics = 'umami';
+      script.referrerPolicy = 'strict-origin-when-cross-origin';
+      document.head.appendChild(script);
+      result.umami = true;
+    }
+
+    const cfToken = env.VITE_CF_BEACON_TOKEN?.trim() ?? '';
+    if (
+      cfToken &&
+      !document.querySelector('script[data-blurrify-analytics="cf"]')
+    ) {
+      const script = document.createElement('script');
+      script.defer = true;
+      script.src = CLOUDFLARE_BEACON_SCRIPT_URL;
+      script.dataset.cfBeacon = JSON.stringify({ token: cfToken });
+      script.dataset.blurrifyAnalytics = 'cf';
+      script.referrerPolicy = 'strict-origin-when-cross-origin';
+      document.head.appendChild(script);
+      result.cloudflare = true;
+    }
+
+    analyticsInitialized = true;
+  } catch {
+    // Analytics must never throw or block app startup
+  }
+
+  return result;
+}
+
+/**
+ * Privacy-safe Umami event dispatcher. Silently no-ops when offline, DNT-enabled,
+ * blocked, or unconfigured. Strips any non-allowlisted or path-like values.
  */
 export function trackEvent<K extends keyof TelemetryEventMap>(
   eventName: K,
   payload: TelemetryEventMap[K],
 ): void {
-  if (typeof window === 'undefined' || !navigator.onLine) return;
+  if (
+    typeof window === 'undefined' ||
+    typeof navigator === 'undefined' ||
+    !navigator.onLine ||
+    isDoNotTrackEnabled()
+  ) {
+    return;
+  }
   try {
-    window.umami?.track(eventName, payload);
+    const sanitized = sanitizeEventPayload(eventName, payload);
+    if (eventName === 'model_loaded') {
+      const dedupKey = `${String(sanitized.model_group ?? '')}:${String(sanitized.tier ?? '')}:${String(sanitized.backend ?? '')}`;
+      if (reportedModelLoads.has(dedupKey)) return;
+      if (typeof window.umami?.track === 'function') {
+        reportedModelLoads.add(dedupKey);
+        window.umami.track(eventName, sanitized);
+      }
+      return;
+    }
+    window.umami?.track(eventName, sanitized);
   } catch {
     // Telemetry must never surface errors or block user workflows
   }

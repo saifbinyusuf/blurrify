@@ -164,7 +164,7 @@ async function probeWebGpu(): Promise<{ available: boolean; info: string | null 
     if (!gpu || typeof gpu.requestAdapter !== 'function') {
       return { available: false, info: null };
     }
-    const adapter = await gpu.requestAdapter();
+    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) {
       return { available: false, info: null };
     }

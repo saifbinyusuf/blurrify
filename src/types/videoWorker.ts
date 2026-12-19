@@ -1,4 +1,9 @@
-import type { ExecutionBackend, PresetMode, QualityTier } from './pipeline';
+import type {
+  ExecutionBackend,
+  PresetMode,
+  QualityTier,
+  StrictnessLevel,
+} from './pipeline';
 
 export interface VideoScanMetadata {
   durationSec: number;
@@ -18,6 +23,11 @@ export type VideoToMlMessage =
       timestampSec: number;
       isSceneCut: boolean;
       bitmap: ImageBitmap;
+    }
+  | {
+      type: 'staticReuse';
+      seq: number;
+      timestampSec: number;
     }
   | {
       type: 'finish';
@@ -53,4 +63,6 @@ export interface VideoScanPass1Params {
   tier: QualityTier;
   temporalPaddingSec: number;
   sampleFpsOverride?: number;
+  autoConvert?: boolean;
+  strictness?: StrictnessLevel;
 }

@@ -9,6 +9,9 @@ import { defineConfig } from 'vitest/config';
 const isolationHeaders = {
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Embedder-Policy': 'credentialless',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 
 const ORT_RUNTIME_FILES = new Set([
@@ -53,14 +56,9 @@ function createOrtMiddleware() {
       ? 'application/wasm'
       : 'text/javascript; charset=utf-8';
     res.setHeader('Content-Type', contentType);
-    res.setHeader(
-      'Cross-Origin-Opener-Policy',
-      isolationHeaders['Cross-Origin-Opener-Policy'],
-    );
-    res.setHeader(
-      'Cross-Origin-Embedder-Policy',
-      isolationHeaders['Cross-Origin-Embedder-Policy'],
-    );
+    for (const [headerName, headerValue] of Object.entries(isolationHeaders)) {
+      res.setHeader(headerName, headerValue);
+    }
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.end(fs.readFileSync(filePath));
   };
@@ -98,13 +96,6 @@ export default defineConfig({
     ortRuntimeAssetsPlugin(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: [
-        'icons/icon.svg',
-        'icons/apple-touch-icon.png',
-        'icons/icon-192.png',
-        'icons/icon-512.png',
-        'icons/maskable-icon-512.png',
-      ],
       manifest: {
         name: 'blurrify — Local AI Privacy & Modesty Blur',
         short_name: 'blurrify',
@@ -138,7 +129,13 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,json,wasm}'],
-        globIgnores: ['**/*.onnx', 'ort/*.wasm'],
+        globIgnores: [
+          '**/*.onnx',
+          'ort/*.wasm',
+          'icons/icon-192.png',
+          'icons/icon-512.png',
+          'icons/maskable-icon-512.png',
+        ],
         maximumFileSizeToCacheInBytes: 25 * 1024 * 1024,
         runtimeCaching: [
           {

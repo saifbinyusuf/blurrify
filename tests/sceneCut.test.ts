@@ -7,6 +7,8 @@ import {
   computeHistogramDelta,
   computeLumaMad,
   computeLuminanceGridAndHistogram,
+  computeLuminanceGridAndHistogramFromStrip,
+  computeMaxLocalBlockMad,
   getAdaptiveSampleFps,
 } from '../src/ml/sceneCut';
 
@@ -81,6 +83,44 @@ describe('SceneCutDetector', () => {
     // Hard cut after cooldown triggers again
     const cut2 = detector.evaluateFrame(frameB, 1.5);
     expect(cut2.isSceneCut).toBe(true);
+  });
+
+  it('extracts strip tiles identically and guards static-frame skip via local 4x4 block MAD', () => {
+    const tiles = 3;
+    const stripW = SCENE_CUT_GRID_SIZE * tiles;
+    const strip = new Uint8ClampedArray(stripW * SCENE_CUT_GRID_SIZE * 4);
+
+    // Tile 0: dark (40), Tile 1: dark (40), Tile 2: dark with one bright 4x4 block (240)
+    for (let y = 0; y < SCENE_CUT_GRID_SIZE; y += 1) {
+      for (let x = 0; x < stripW; x += 1) {
+        const p = (y * stripW + x) * 4;
+        const inTile2Block =
+          x >= 2 * SCENE_CUT_GRID_SIZE &&
+          x < 2 * SCENE_CUT_GRID_SIZE + 4 &&
+          y < 4;
+        const v = inTile2Block ? 240 : 40;
+        strip[p] = v;
+        strip[p + 1] = v;
+        strip[p + 2] = v;
+        strip[p + 3] = 255;
+      }
+    }
+
+    const t0 = computeLuminanceGridAndHistogramFromStrip(strip, stripW, 0);
+    const ref0 = computeLuminanceGridAndHistogram(makeSolidRgba(40, 40, 40));
+    expect(Array.from(t0.luma)).toEqual(Array.from(ref0.luma));
+
+    const t2 = computeLuminanceGridAndHistogramFromStrip(strip, stripW, 2);
+    // Only 1 of 16 blocks changed -> global MAD is modest (~0.049), local block MAD is ~0.78!
+    expect(computeMaxLocalBlockMad(t0.luma, t2.luma)).toBeGreaterThan(0.7);
+
+    const detector = new SceneCutDetector();
+    detector.evaluateStripTile(strip, stripW, 0, 0);
+    detector.markSampledFrame();
+    const identical = detector.evaluateStripTile(strip, stripW, 1, 0.25);
+    expect(identical.isStaticVsLastSample).toBe(true);
+    const localMotion = detector.evaluateStripTile(strip, stripW, 2, 0.5);
+    expect(localMotion.isStaticVsLastSample).toBe(false);
   });
 });
 

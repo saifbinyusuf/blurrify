@@ -1,9 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
+import { initAnalytics } from './analytics/telemetry';
 import { App } from './app/App';
 import { ThemeProvider } from './app/ThemeProvider';
 import { I18nProvider } from './i18n/I18nProvider';
+
+initAnalytics();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {

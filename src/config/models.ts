@@ -5,14 +5,18 @@ export type ModelId =
   | 'scrfd-2.5g'
   | 'scrfd-10g'
   | 'fairface-q4'
+  | 'fairface-q4f16'
   | 'fairface-q8'
+  | 'fairface-fp16'
   | 'mobileclip2-s0'
   | 'mobileclip2-s2'
   | 'person-seg-lite'
+  | 'person-seg-lite-fp16'
   | 'person-seg-high'
   | 'nudenet-320n'
   | 'nudenet-640m'
-  | 'segformer-clothes-q8';
+  | 'segformer-clothes-q8'
+  | 'segformer-clothes-fp16';
 
 export interface ModelRegistryEntry {
   id: ModelId;
@@ -26,6 +30,12 @@ export interface ModelRegistryEntry {
   inputShape: string;
   license: ModelLicense;
   preferWasm?: boolean;
+  /** Optional native WebGPU FP16/Q4F16 counterpart used when WebGPU is active. */
+  webgpuVariant?: ModelId;
+  /** Whether webgpuVariant requires WebGPU `shader-f16` support. */
+  webgpuVariantRequiresF16?: boolean;
+  /** Optional WASM fallback if a WebGPU-only FP16 variant fails at runtime. */
+  wasmFallback?: ModelId;
   notes: string;
 }
 
@@ -80,12 +90,28 @@ export const MODEL_REGISTRY: Record<ModelId, ModelRegistryEntry> = {
     upstreamRepo: 'dima806/fairface_gender_image_detection (onnx-community)',
     inputShape: '224×224 RGB',
     license: 'Apache-2.0',
+    webgpuVariant: 'fairface-q4f16',
+    webgpuVariantRequiresF16: true,
     notes: 'Demographically balanced ViT (~93.4% FairFace accuracy) run on tight aligned face crops.',
+  },
+  'fairface-q4f16': {
+    id: 'fairface-q4f16',
+    name: 'FairFace ViT Gender (Q4F16 · WebGPU)',
+    role: 'Face Gender — Stream A (Standard WebGPU)',
+    fileName: 'fairface_gender_q4f16.onnx',
+    url: 'https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX/resolve/main/onnx/model_q4f16.onnx',
+    approxBytes: 49_718_585,
+    sha256: 'c6a0862eaca5a7d354fcfa9ba58091b7374a44425fa2627c9dcc3076cfa16dc9',
+    upstreamRepo: 'dima806/fairface_gender_image_detection (onnx-community)',
+    inputShape: '224×224 RGB',
+    license: 'Apache-2.0',
+    wasmFallback: 'fairface-q4',
+    notes: 'Compact FP16-activation 4-bit ViT for native shader-f16 WebGPU execution.',
   },
   'fairface-q8': {
     id: 'fairface-q8',
-    name: 'FairFace ViT Gender (Q8)',
-    role: 'Face Gender — Stream A (High)',
+    name: 'FairFace ViT Gender (Q8 · WASM)',
+    role: 'Face Gender — Stream A (High WASM)',
     fileName: 'fairface_gender_q8.onnx',
     url: 'https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX/resolve/main/onnx/model_quantized.onnx',
     approxBytes: 87_333_629,
@@ -93,7 +119,23 @@ export const MODEL_REGISTRY: Record<ModelId, ModelRegistryEntry> = {
     upstreamRepo: 'dima806/fairface_gender_image_detection (onnx-community)',
     inputShape: '224×224 RGB',
     license: 'Apache-2.0',
-    notes: 'Higher-precision 8-bit ViT for diverse facial features and difficult lighting.',
+    preferWasm: true,
+    webgpuVariant: 'fairface-fp16',
+    notes: 'Higher-precision 8-bit ViT optimized for multi-threaded WASM CPUs.',
+  },
+  'fairface-fp16': {
+    id: 'fairface-fp16',
+    name: 'FairFace ViT Gender (FP16 · WebGPU)',
+    role: 'Face Gender — Stream A (High WebGPU)',
+    fileName: 'fairface_gender_fp16.onnx',
+    url: 'https://huggingface.co/onnx-community/fairface_gender_image_detection-ONNX/resolve/main/onnx/model_fp16.onnx',
+    approxBytes: 171_801_382,
+    sha256: '62289402926cb478d94a003d239bc48c86a9a2cddc461f2d5cafecf857542a80',
+    upstreamRepo: 'dima806/fairface_gender_image_detection (onnx-community)',
+    inputShape: '224×224 RGB',
+    license: 'Apache-2.0',
+    wasmFallback: 'fairface-q8',
+    notes: 'Native FP16 ViT eliminating dynamic-int8 GPU-to-CPU fallback on WebGPU.',
   },
   'mobileclip2-s0': {
     id: 'mobileclip2-s0',
@@ -123,8 +165,8 @@ export const MODEL_REGISTRY: Record<ModelId, ModelRegistryEntry> = {
   },
   'person-seg-lite': {
     id: 'person-seg-lite',
-    name: 'RF-DETR-Seg Nano (Q8)',
-    role: 'Person Segmentation (Standard)',
+    name: 'RF-DETR-Seg Nano (Q8 · WASM)',
+    role: 'Person Segmentation (Standard WASM)',
     fileName: 'rf_detr_seg_nano_q8.onnx',
     url: 'https://huggingface.co/Younicorn/rf-detr-seg-nano-ONNX/resolve/main/onnx/model_q8.onnx',
     approxBytes: 32_630_489,
@@ -133,7 +175,22 @@ export const MODEL_REGISTRY: Record<ModelId, ModelRegistryEntry> = {
     inputShape: '312×312 RGB',
     license: 'Apache-2.0',
     preferWasm: true,
-    notes: 'Dynamic-int8 silhouette segmentation avoiding AGPL person weights.',
+    webgpuVariant: 'person-seg-lite-fp16',
+    notes: 'Dynamic-int8 silhouette segmentation optimized for WASM CPUs.',
+  },
+  'person-seg-lite-fp16': {
+    id: 'person-seg-lite-fp16',
+    name: 'RF-DETR-Seg Nano (FP16 · WebGPU)',
+    role: 'Person Segmentation (Standard WebGPU)',
+    fileName: 'rf_detr_seg_nano_fp16.onnx',
+    url: 'https://huggingface.co/Younicorn/rf-detr-seg-nano-ONNX/resolve/main/onnx/model_fp16.onnx',
+    approxBytes: 62_143_366,
+    sha256: '671a81c90620ca8cd02efa1f6fbf719d806d7f1d3b0caf842423b86355ea3793',
+    upstreamRepo: 'Younicorn/rf-detr-seg-nano-ONNX',
+    inputShape: '312×312 RGB',
+    license: 'Apache-2.0',
+    wasmFallback: 'person-seg-lite',
+    notes: 'Native FP16 silhouette segmentation running fully on WebGPU with zero CPU fallback.',
   },
   'person-seg-high': {
     id: 'person-seg-high',
@@ -176,8 +233,8 @@ export const MODEL_REGISTRY: Record<ModelId, ModelRegistryEntry> = {
   },
   'segformer-clothes-q8': {
     id: 'segformer-clothes-q8',
-    name: 'SegFormer-B2-Clothes (Q8)',
-    role: 'Pixel-Accurate Awrah Masks (Hair / Arms / Legs / Face)',
+    name: 'SegFormer-B2-Clothes (Q8 · WASM)',
+    role: 'Pixel-Accurate Awrah Masks (WASM)',
     fileName: 'segformer_b2_clothes_q8.onnx',
     url: 'https://huggingface.co/Xenova/segformer_b2_clothes/resolve/main/onnx/model_quantized.onnx',
     approxBytes: 28_837_959,
@@ -185,30 +242,82 @@ export const MODEL_REGISTRY: Record<ModelId, ModelRegistryEntry> = {
     upstreamRepo: 'mattmdjaga/segformer_b2_clothes (via Xenova)',
     inputShape: '512×512 RGB',
     license: 'MIT',
-    notes: '18-class semantic human parsing for crisp pixel-level Hair, Arms, Legs, and Face masks.',
+    preferWasm: true,
+    webgpuVariant: 'segformer-clothes-fp16',
+    notes: '18-class semantic human parsing optimized for WASM CPUs.',
+  },
+  'segformer-clothes-fp16': {
+    id: 'segformer-clothes-fp16',
+    name: 'SegFormer-B2-Clothes (FP16 · WebGPU)',
+    role: 'Pixel-Accurate Awrah Masks (WebGPU)',
+    fileName: 'segformer_b2_clothes_fp16.onnx',
+    url: 'https://huggingface.co/Xenova/segformer_b2_clothes/resolve/main/onnx/model_fp16.onnx',
+    approxBytes: 55_518_097,
+    sha256: 'fb26597b765a26a3ca30a776b95916bea145c7b1a13b6cb99a27dffba51101ef',
+    upstreamRepo: 'mattmdjaga/segformer_b2_clothes (via Xenova)',
+    inputShape: '512×512 RGB',
+    license: 'MIT',
+    wasmFallback: 'segformer-clothes-q8',
+    notes: 'Native FP16 semantic human parsing eliminating dynamic-int8 GPU-to-CPU fallback.',
   },
 };
 
 export const MODEL_LIST: readonly ModelRegistryEntry[] = Object.values(MODEL_REGISTRY);
 
+export interface BackendModelSelectionOptions {
+  webgpu?: boolean;
+  supportsF16?: boolean;
+  failedWebgpuModels?: ReadonlySet<ModelId>;
+}
+
 /**
- * Returns the exact set of ONNX model IDs required for a given preset and quality tier.
+ * Resolves a base ModelId to its native WebGPU FP16/Q4F16 variant when WebGPU is active
+ * and eligible, eliminating dynamic-int8 GPU↔CPU fallback ping-pong without quality loss.
  */
-export function getRequiredModelIds(preset: PresetMode, tier: QualityTier): ModelId[] {
+export function resolveModelIdForBackend(
+  baseId: ModelId,
+  options?: BackendModelSelectionOptions,
+): ModelId {
+  if (!options?.webgpu) return baseId;
+  const entry = MODEL_REGISTRY[baseId];
+  const candidate = entry.webgpuVariant;
+  if (!candidate) return baseId;
+  if (entry.webgpuVariantRequiresF16 && !options.supportsF16) return baseId;
+  if (options.failedWebgpuModels?.has(candidate)) return baseId;
+  return candidate;
+}
+
+/**
+ * Returns the exact set of ONNX model IDs required for a given preset, quality tier,
+ * and optional active backend (WebGPU vs WASM).
+ */
+export function getRequiredModelIds(
+  preset: PresetMode,
+  tier: QualityTier,
+  backendOptions?: BackendModelSelectionOptions,
+): ModelId[] {
+  let baseIds: ModelId[];
   switch (preset) {
     case 'all_faces':
-      return [tier === 'high' ? 'scrfd-10g' : 'yunet-2023mar'];
+      baseIds = [tier === 'high' ? 'scrfd-10g' : 'yunet-2023mar'];
+      break;
     case 'nsfw_awrah':
-      return [
+      baseIds = [
         tier === 'high' ? 'nudenet-640m' : 'nudenet-320n',
         'segformer-clothes-q8',
       ];
+      break;
     case 'women':
     case 'men':
-      return tier === 'high'
-        ? ['person-seg-high', 'scrfd-10g', 'fairface-q8', 'mobileclip2-s2']
-        : ['person-seg-lite', 'scrfd-2.5g', 'fairface-q4', 'mobileclip2-s0'];
+      baseIds =
+        tier === 'high'
+          ? ['person-seg-high', 'scrfd-10g', 'fairface-q8', 'mobileclip2-s2']
+          : ['person-seg-lite', 'scrfd-2.5g', 'fairface-q4', 'mobileclip2-s0'];
+      break;
   }
+  return backendOptions
+    ? baseIds.map((id) => resolveModelIdForBackend(id, backendOptions))
+    : baseIds;
 }
 
 /**
@@ -229,8 +338,12 @@ export function getDefaultConfidenceThreshold(preset: PresetMode): number {
 /**
  * Estimates total one-time model download bytes for the selected preset and tier.
  */
-export function estimateDownloadBytes(preset: PresetMode, tier: QualityTier): number {
-  return getRequiredModelIds(preset, tier).reduce(
+export function estimateDownloadBytes(
+  preset: PresetMode,
+  tier: QualityTier,
+  backendOptions?: BackendModelSelectionOptions,
+): number {
+  return getRequiredModelIds(preset, tier, backendOptions).reduce(
     (sum, id) => sum + MODEL_REGISTRY[id].approxBytes,
     0,
   );

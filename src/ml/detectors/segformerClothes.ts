@@ -114,7 +114,11 @@ export function decodeSegFormerClothesMasks(params: {
 
       let expSum = 0;
       for (let c = 0; c < clsLimit; c += 1) {
-        expSum += Math.exp(logits[c * plane + p] - maxLogit);
+        const diff = logits[c * plane + p] - maxLogit;
+        // exp(-12) ≈ 6e-6: negligible contribution to 8-bit alpha
+        if (diff > -12) {
+          expSum += Math.exp(diff);
+        }
       }
       const prob = expSum > 0 ? 1 / expSum : 0;
       if (prob < minConfidence) continue;
@@ -185,6 +189,7 @@ export async function detectSegFormerClothes(
   backend: ExecutionBackend;
   fromCache: boolean;
 }> {
+  const modelId = await runtime.resolveModelId('segformer-clothes-q8');
   const rgba = resizeDirectRgba(
     source,
     SEGFORMER_CLOTHES_INPUT_SIZE,
@@ -201,10 +206,11 @@ export async function detectSegFormerClothes(
       mean: [0.485, 0.456, 0.406],
       std: [0.229, 0.224, 0.225],
     },
+    'segformer_512',
   );
 
   const { outputs, backend, fromCache } = await runtime.runSession(
-    'segformer-clothes-q8',
+    modelId,
     (ort, session) => {
       const inputName = session.inputNames[0] ?? 'pixel_values';
       return {

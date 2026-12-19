@@ -161,10 +161,16 @@ export async function detectNudeNet(
     inputSize,
     inputSize,
   );
-  const nchw = rgbaToNchwFloat32(rgba, inputSize, inputSize, {
-    order: 'rgb',
-    scale: 1 / 255,
-  });
+  const nchw = rgbaToNchwFloat32(
+    rgba,
+    inputSize,
+    inputSize,
+    {
+      order: 'rgb',
+      scale: 1 / 255,
+    },
+    `nudenet_${inputSize}`,
+  );
 
   const { outputs, backend, fromCache } = await runtime.runSession(
     modelId,

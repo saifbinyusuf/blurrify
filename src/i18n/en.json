@@ -388,6 +388,7 @@
   "footer": {
     "privacy": "Zero server compute · Zero media uploads · MIT application source",
     "diagnosticsLink": "Runtime Diagnostics",
-    "modelsLink": "Model Licenses"
+    "modelsLink": "Model Licenses",
+    "sourceLink": "Source (GitHub)"
   }
 }
