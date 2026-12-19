@@ -1,7 +1,10 @@
 import { mlClient } from '../ml/mlClient';
 import type {
+  ExportOptions,
   PresetMode,
   QualityTier,
+  ScanResult,
+  VideoExportResult,
   VideoScanResult,
   WorkerProgressEvent,
 } from '../types/pipeline';
@@ -194,6 +197,64 @@ class VideoClient {
       throw rootError ?? err;
     } finally {
       options.signal?.removeEventListener('abort', onUserAbort);
+    }
+  }
+
+  async exportVideoPass2(
+    file: File,
+    scanResult: ScanResult,
+    exportOptions: ExportOptions,
+    options?: {
+      suggestedFilename?: string;
+      fileHandle?: FileSystemFileHandle;
+      onProgress?: (event: WorkerProgressEvent) => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<VideoExportResult> {
+    if (options?.signal?.aborted) {
+      throw new DOMException('Video export cancelled', 'AbortError');
+    }
+
+    const worker = this.ensureWorker();
+    const id = this.allocateId('vpass2');
+    const handleAbort = () => {
+      this.cancelRequest(id);
+    };
+    options?.signal?.addEventListener('abort', handleAbort, { once: true });
+
+    try {
+      const response = await new Promise<VideoWorkerResponse>(
+        (resolve, reject) => {
+          this.pending.set(id, {
+            resolve,
+            reject,
+            onProgress: options?.onProgress,
+          });
+          const message: VideoWorkerRequest = {
+            type: 'exportPass2',
+            id,
+            file,
+            scanResult,
+            exportOptions,
+            suggestedFilename: options?.suggestedFilename,
+            fileHandle: options?.fileHandle,
+          };
+          worker.postMessage(message);
+        },
+      );
+
+      if (response.type !== 'exportPass2Complete') {
+        throw new Error('Unexpected video worker export response');
+      }
+
+      const { buffer, ...rest } = response.payload;
+      const blob = buffer ? new Blob([buffer], { type: rest.mimeType }) : null;
+      return {
+        ...rest,
+        blob,
+      };
+    } finally {
+      options?.signal?.removeEventListener('abort', handleAbort);
     }
   }
 

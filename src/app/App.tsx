@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Play } from 'lucide-react';
-import { bucketDuration, trackEvent } from '../analytics/telemetry';
+import {
+  bucketDuration,
+  bucketRealtimeRatio,
+  bucketResolution,
+  trackEvent,
+} from '../analytics/telemetry';
 import { useI18n } from '../i18n';
 import {
   detectBrowserCapabilities,
   shouldRecommend720pGuardrail,
 } from '../lib/capabilities';
+import { triggerBlobDownload } from '../lib/imageExport';
 import {
   extractMediaMetadata,
   validateDroppedFiles,
@@ -26,22 +32,27 @@ import type {
   ModelCacheSummary,
   SessionConfig,
   TrackOverride,
+  VideoExportResult,
   VideoScanResult,
   WorkerProgressEvent,
 } from '../types/pipeline';
+import {
+  buildExportFilename,
+  estimateExportBytes,
+  openExportSaveFilePicker,
+  shouldRecommendDiskStreaming,
+} from '../video/exportHelpers';
 import { videoClient } from '../video/videoClient';
 import { CapabilitiesDialog } from '../components/CapabilitiesDialog';
 import { CompatibilityBanner } from '../components/CompatibilityBanner';
 import { Dropzone } from '../components/Dropzone';
+import { ExportPanel } from '../components/ExportPanel';
 import { Header } from '../components/Header';
 import { ImageBatchStudio } from '../components/ImageBatchStudio';
 import { MediaSummaryCard } from '../components/MediaSummaryCard';
 import { ModelManagerDrawer } from '../components/ModelManagerDrawer';
 import { PresetConfigurator } from '../components/PresetConfigurator';
-import {
-  ReviewStudio,
-  VideoExportHandoff,
-} from '../components/ReviewStudio';
+import { ReviewStudio } from '../components/ReviewStudio';
 import { ScanProgress } from '../components/ScanProgress';
 
 const DEFAULT_CONFIG: SessionConfig = {
@@ -78,7 +89,19 @@ export function App() {
     options: ExportOptions;
     fromAutoConvert: boolean;
   } | null>(null);
+  const [videoExportProgress, setVideoExportProgress] =
+    useState<WorkerProgressEvent | null>(null);
+  const [videoExportResult, setVideoExportResult] =
+    useState<VideoExportResult | null>(null);
+  const [videoExportPreviewUrl, setVideoExportPreviewUrl] = useState<
+    string | null
+  >(null);
+  const [videoExportError, setVideoExportError] = useState<string | null>(null);
+  const [videoExportStreaming, setVideoExportStreaming] = useState(false);
+  const [isVideoExporting, setIsVideoExporting] = useState(false);
   const videoScanAbortRef = useRef<AbortController | null>(null);
+  const videoExportAbortRef = useRef<AbortController | null>(null);
+  const videoExportPreviewUrlRef = useRef<string | null>(null);
 
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
@@ -128,6 +151,25 @@ export function App() {
     });
   }, []);
 
+  const revokeExportPreviewUrl = useCallback(() => {
+    if (videoExportPreviewUrlRef.current) {
+      URL.revokeObjectURL(videoExportPreviewUrlRef.current);
+      videoExportPreviewUrlRef.current = null;
+    }
+    setVideoExportPreviewUrl(null);
+  }, []);
+
+  const clearVideoExportState = useCallback(() => {
+    videoExportAbortRef.current?.abort();
+    videoExportAbortRef.current = null;
+    revokeExportPreviewUrl();
+    setVideoExportProgress(null);
+    setVideoExportResult(null);
+    setVideoExportError(null);
+    setVideoExportStreaming(false);
+    setIsVideoExporting(false);
+  }, [revokeExportPreviewUrl]);
+
   const mediaFilesRef = useRef<LoadedMediaFile[]>([]);
   useEffect(() => {
     mediaFilesRef.current = mediaFiles;
@@ -136,6 +178,11 @@ export function App() {
   useEffect(() => {
     return () => {
       videoScanAbortRef.current?.abort();
+      videoExportAbortRef.current?.abort();
+      if (videoExportPreviewUrlRef.current) {
+        URL.revokeObjectURL(videoExportPreviewUrlRef.current);
+        videoExportPreviewUrlRef.current = null;
+      }
       for (const item of mediaFilesRef.current) {
         URL.revokeObjectURL(item.objectUrl);
       }
@@ -164,6 +211,8 @@ export function App() {
       document.title = t('app.titleReviewStudio', { name: mediaFiles[0].name });
     } else if (phase === 'exporting' && mediaKind === 'video') {
       document.title = t('app.titleVideoExport', { name: mediaFiles[0].name });
+    } else if (phase === 'done' && mediaKind === 'video') {
+      document.title = t('app.titleVideoDone', { name: mediaFiles[0].name });
     } else if (phase === 'reviewing' && mediaKind === 'image') {
       const label =
         mediaFiles.length === 1
@@ -188,6 +237,7 @@ export function App() {
   const handleResetHome = useCallback(() => {
     videoScanAbortRef.current?.abort();
     videoScanAbortRef.current = null;
+    clearVideoExportState();
     setMediaFiles((prev) => {
       revokeAllMedia(prev);
       return [];
@@ -198,7 +248,115 @@ export function App() {
     setVideoScanResult(null);
     setVideoScanError(null);
     setPendingVideoExport(null);
-  }, [revokeAllMedia]);
+  }, [clearVideoExportState, revokeAllMedia]);
+
+  const runVideoExport = useCallback(
+    async (
+      scanRes: VideoScanResult,
+      exportOpts: ExportOptions,
+      fromAutoConvert: boolean,
+      fileHandle?: FileSystemFileHandle,
+    ) => {
+      const videoFile = mediaFilesRef.current[0];
+      if (!videoFile) return;
+
+      videoExportAbortRef.current?.abort();
+      const controller = new AbortController();
+      videoExportAbortRef.current = controller;
+
+      revokeExportPreviewUrl();
+      setVideoExportProgress(null);
+      setVideoExportResult(null);
+      setVideoExportError(null);
+      setVideoExportStreaming(Boolean(fileHandle));
+      setIsVideoExporting(true);
+      setPendingVideoExport({ options: exportOpts, fromAutoConvert });
+      setPhase('exporting');
+
+      const preferredContainer =
+        capabilities?.selectedVideoCodec?.container ?? 'mp4';
+      const suggestedFilename = buildExportFilename(
+        videoFile.name,
+        preferredContainer,
+      );
+
+      try {
+        const result = await videoClient.exportVideoPass2(
+          videoFile.file,
+          scanRes.scanResult,
+          exportOpts,
+          {
+            suggestedFilename,
+            fileHandle,
+            signal: controller.signal,
+            onProgress: (event) => {
+              setVideoExportProgress(event);
+            },
+          },
+        );
+
+        if (controller.signal.aborted) return;
+
+        let previewUrl: string | null = null;
+        if (result.blob) {
+          previewUrl = URL.createObjectURL(result.blob);
+        } else if (fileHandle) {
+          try {
+            const savedFile = await fileHandle.getFile();
+            previewUrl = URL.createObjectURL(savedFile);
+          } catch {
+            previewUrl = null;
+          }
+        }
+
+        if (previewUrl) {
+          videoExportPreviewUrlRef.current = previewUrl;
+        }
+        setVideoExportPreviewUrl(previewUrl);
+        setVideoExportResult(result);
+        setIsVideoExporting(false);
+        setPhase('done');
+
+        trackEvent('video_converted', {
+          mode: scanRes.scanResult.preset,
+          strictness: exportOpts.renderConfig.strictness,
+          blur_style: exportOpts.renderConfig.style,
+          duration_bucket: bucketDuration(result.durationSec),
+          resolution_bucket: bucketResolution(result.width, result.height),
+          audio_muted: result.audioMode === 'muted',
+          realtime_ratio_bucket: bucketRealtimeRatio(
+            result.durationSec,
+            result.exportMs,
+          ),
+        });
+
+        if (fromAutoConvert && !result.streamedToDisk && result.blob) {
+          triggerBlobDownload(result.blob, result.filename);
+        }
+      } catch (err) {
+        if (
+          (err instanceof DOMException && err.name === 'AbortError') ||
+          (err instanceof Error && err.name === 'AbortError') ||
+          controller.signal.aborted
+        ) {
+          setIsVideoExporting(false);
+          setVideoExportStreaming(false);
+          setVideoExportProgress(null);
+          setVideoExportError(null);
+          setPhase('reviewing');
+          return;
+        }
+        setVideoExportError(err instanceof Error ? err.message : String(err));
+        setIsVideoExporting(false);
+        setVideoExportStreaming(false);
+      } finally {
+        if (videoExportAbortRef.current === controller) {
+          videoExportAbortRef.current = null;
+        }
+      }
+    },
+    [capabilities, revokeExportPreviewUrl],
+  );
 
   const handleStartVideoScan = useCallback(async () => {
     const videoFile = mediaFiles[0];
@@ -208,6 +366,7 @@ export function App() {
     const controller = new AbortController();
     videoScanAbortRef.current = controller;
 
+    clearVideoExportState();
     setVideoScanError(null);
     setVideoScanResult(null);
     setVideoScanProgress(null);
@@ -236,15 +395,6 @@ export function App() {
       if (controller.signal.aborted) return;
 
       setVideoScanResult(result);
-      if (config.autoConvert) {
-        setPendingVideoExport({
-          options: buildVideoExportOptions(initialRenderConfig, config),
-          fromAutoConvert: true,
-        });
-        setPhase('exporting');
-      } else {
-        setPhase('reviewing');
-      }
       void refreshModelCacheSummary();
 
       for (const m of result.modelsLoaded) {
@@ -262,6 +412,32 @@ export function App() {
         duration_bucket: bucketDuration(result.scanResult.durationSec),
         backend: result.scanResult.backend,
       });
+
+      if (config.autoConvert) {
+        const exportOpts = buildVideoExportOptions(initialRenderConfig, config);
+        const encoderUnavailable =
+          capabilities !== null && !capabilities.videoSupported;
+        const estimatedBytes = estimateExportBytes({
+          durationSec: result.scanResult.durationSec,
+          width: result.scanResult.width,
+          height: result.scanResult.height,
+          fps: result.scanResult.fps,
+          sourceSizeBytes: videoFile.sizeBytes,
+          maxHeight: exportOpts.maxHeight ?? null,
+        });
+        const needsStreamPreflight = shouldRecommendDiskStreaming({
+          sourceSizeBytes: videoFile.sizeBytes,
+          estimatedOutputBytes: estimatedBytes,
+        });
+
+        setPendingVideoExport({ options: exportOpts, fromAutoConvert: true });
+        setPhase('exporting');
+        if (!encoderUnavailable && !needsStreamPreflight) {
+          void runVideoExport(result, exportOpts, true);
+        }
+      } else {
+        setPhase('reviewing');
+      }
     } catch (err) {
       if (
         (err instanceof DOMException && err.name === 'AbortError') ||
@@ -280,7 +456,15 @@ export function App() {
         videoScanAbortRef.current = null;
       }
     }
-  }, [config, mediaFiles, mediaKind, refreshModelCacheSummary]);
+  }, [
+    capabilities,
+    clearVideoExportState,
+    config,
+    mediaFiles,
+    mediaKind,
+    refreshModelCacheSummary,
+    runVideoExport,
+  ]);
 
   const handleUpdateVideoTrackOverride = useCallback(
     (trackId: string, override: TrackOverride) => {
@@ -315,17 +499,115 @@ export function App() {
     });
   }, []);
 
-  const handleExportVideoFromReview = useCallback(() => {
-    if (!videoScanResult) return;
-    setPendingVideoExport({
-      options: buildVideoExportOptions(videoRenderConfig, config),
-      fromAutoConvert: false,
-    });
-    setPhase('exporting');
-  }, [videoScanResult, videoRenderConfig, config]);
+  const handleExportVideoFromReview = useCallback(
+    async (options?: { preferDiskStream?: boolean }) => {
+      const videoFile = mediaFiles[0];
+      if (!videoScanResult || !videoFile) return;
+
+      const exportOpts = buildVideoExportOptions(videoRenderConfig, config);
+      const encoderUnavailable =
+        capabilities !== null && !capabilities.videoSupported;
+
+      if (options?.preferDiskStream && capabilities?.fileSystemAccess) {
+        const container = capabilities.selectedVideoCodec?.container ?? 'mp4';
+        const suggestedName = buildExportFilename(videoFile.name, container);
+        try {
+          const handle = await openExportSaveFilePicker(
+            suggestedName,
+            container,
+          );
+          if (!handle) {
+            return;
+          }
+          void runVideoExport(videoScanResult, exportOpts, false, handle);
+        } catch (err) {
+          setPendingVideoExport({ options: exportOpts, fromAutoConvert: false });
+          setVideoExportError(err instanceof Error ? err.message : String(err));
+          setIsVideoExporting(false);
+          setPhase('exporting');
+        }
+        return;
+      }
+
+      const estimatedBytes = estimateExportBytes({
+        durationSec: videoScanResult.scanResult.durationSec,
+        width: videoScanResult.scanResult.width,
+        height: videoScanResult.scanResult.height,
+        fps: videoScanResult.scanResult.fps,
+        sourceSizeBytes: videoFile.sizeBytes,
+        maxHeight: exportOpts.maxHeight ?? null,
+      });
+      const needsStreamPreflight = shouldRecommendDiskStreaming({
+        sourceSizeBytes: videoFile.sizeBytes,
+        estimatedOutputBytes: estimatedBytes,
+      });
+
+      clearVideoExportState();
+      setPendingVideoExport({ options: exportOpts, fromAutoConvert: false });
+      setPhase('exporting');
+      if (!encoderUnavailable && !needsStreamPreflight) {
+        void runVideoExport(videoScanResult, exportOpts, false);
+      }
+    },
+    [
+      capabilities,
+      clearVideoExportState,
+      config,
+      mediaFiles,
+      runVideoExport,
+      videoRenderConfig,
+      videoScanResult,
+    ],
+  );
+
+  const handleStartDiskStreamExport = useCallback(
+    async (overrideOptions?: ExportOptions) => {
+      const videoFile = mediaFiles[0];
+      if (!videoScanResult || !videoFile || !pendingVideoExport) return;
+      const exportOpts = overrideOptions ?? pendingVideoExport.options;
+      const container = capabilities?.selectedVideoCodec?.container ?? 'mp4';
+      const suggestedName = buildExportFilename(videoFile.name, container);
+
+      try {
+        const handle = await openExportSaveFilePicker(suggestedName, container);
+        if (!handle) return;
+        await runVideoExport(
+          videoScanResult,
+          exportOpts,
+          pendingVideoExport.fromAutoConvert,
+          handle,
+        );
+      } catch (err) {
+        setVideoExportError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [capabilities, mediaFiles, pendingVideoExport, runVideoExport, videoScanResult],
+  );
+
+  const handleDownloadExport = useCallback(() => {
+    if (!videoExportResult) return;
+    if (videoExportResult.blob) {
+      triggerBlobDownload(videoExportResult.blob, videoExportResult.filename);
+      return;
+    }
+    if (videoExportPreviewUrl) {
+      const anchor = document.createElement('a');
+      anchor.href = videoExportPreviewUrl;
+      anchor.download = videoExportResult.filename;
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+    }
+  }, [videoExportPreviewUrl, videoExportResult]);
 
   const handleOpenReviewFromExport = useCallback(() => {
+    clearVideoExportState();
     setPhase('reviewing');
+  }, [clearVideoExportState]);
+
+  const handleCancelVideoExport = useCallback(() => {
+    videoExportAbortRef.current?.abort();
   }, []);
 
   const handleCancelVideoScan = useCallback(() => {
@@ -348,6 +630,7 @@ export function App() {
         return;
       }
 
+      clearVideoExportState();
       setDropError(null);
       setVideoScanProgress(null);
       setVideoScanResult(null);
@@ -378,7 +661,7 @@ export function App() {
 
       setPhase('configuring');
     },
-    [capabilities, revokeAllMedia, t],
+    [capabilities, clearVideoExportState, revokeAllMedia, t],
   );
 
   const handleAddImages = useCallback(
@@ -535,26 +818,66 @@ export function App() {
               onSessionConfigChange={setConfig}
               onTrackOverride={handleUpdateVideoTrackOverride}
               onResetOverrides={handleResetVideoTrackOverrides}
-              onExportVideo={handleExportVideoFromReview}
+              onExportVideo={(opts) => {
+                void handleExportVideoFromReview(opts);
+              }}
               onRescan={() => {
                 void handleStartVideoScan();
               }}
-              onBackToSettings={() => setPhase('configuring')}
+              onBackToSettings={() => {
+                clearVideoExportState();
+                setPhase('configuring');
+              }}
               onConvertAnother={handleResetHome}
             />
-          ) : phase === 'exporting' &&
+          ) : (phase === 'exporting' || phase === 'done') &&
             mediaKind === 'video' &&
             mediaFiles[0] &&
             videoScanResult &&
             pendingVideoExport ? (
-            <VideoExportHandoff
+            <ExportPanel
               videoFile={mediaFiles[0]}
-              result={videoScanResult}
+              scanResult={videoScanResult}
               exportOptions={pendingVideoExport.options}
               fromAutoConvert={pendingVideoExport.fromAutoConvert}
               capabilities={capabilities}
+              isExporting={isVideoExporting}
+              isStreamingToDisk={videoExportStreaming}
+              progress={videoExportProgress}
+              exportResult={videoExportResult}
+              exportPreviewUrl={videoExportPreviewUrl}
+              errorMessage={videoExportError}
+              onStartMemoryExport={(overrideOptions) => {
+                const exportOpts =
+                  overrideOptions ?? pendingVideoExport.options;
+                void runVideoExport(
+                  videoScanResult,
+                  exportOpts,
+                  pendingVideoExport.fromAutoConvert,
+                );
+              }}
+              onStartDiskStreamExport={handleStartDiskStreamExport}
+              onToggle720p={(enabled) => {
+                setConfig((prev) => ({ ...prev, downscale720p: enabled }));
+                setPendingVideoExport((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        options: {
+                          ...prev.options,
+                          maxHeight: enabled ? 720 : null,
+                        },
+                      }
+                    : prev,
+                );
+              }}
+              onCancelExport={handleCancelVideoExport}
+              onDownload={handleDownloadExport}
               onOpenReview={handleOpenReviewFromExport}
-              onBackToSettings={() => setPhase('configuring')}
+              onBackToSettings={() => {
+                clearVideoExportState();
+                setPhase('configuring');
+              }}
               onConvertAnother={handleResetHome}
             />
           ) : (

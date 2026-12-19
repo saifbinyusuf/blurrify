@@ -67,6 +67,36 @@ export interface ExportOptions {
   targetBitrateBps?: number;
 }
 
+export type ExportAudioMode =
+  | 'passthrough'
+  | 'transcoded_opus'
+  | 'muted'
+  | 'none'
+  | 'omitted_incompatible';
+
+export interface VideoExportResult {
+  blob: Blob | null;
+  filename: string;
+  mimeType: string;
+  container: 'mp4' | 'webm';
+  codec: string;
+  codecLabel: string;
+  width: number;
+  height: number;
+  sourceWidth: number;
+  sourceHeight: number;
+  downscaled: boolean;
+  adjustedOddDimensions: boolean;
+  durationSec: number;
+  encodedFrames: number;
+  sizeBytes: number;
+  exportMs: number;
+  renderer: 'webgl2' | 'canvas2d';
+  audioMode: ExportAudioMode;
+  audioCodec: string | null;
+  streamedToDisk: boolean;
+}
+
 export interface WorkerProgressEvent {
   phase: 'downloading' | 'scanning' | 'exporting';
   percent: number; // 0..100

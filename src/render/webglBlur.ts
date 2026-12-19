@@ -4,6 +4,7 @@ import type { ActiveBlurRegion } from './filterTracks';
 export type CompositorCanvas = HTMLCanvasElement | OffscreenCanvas;
 export type CompositorSource =
   | ImageBitmap
+  | VideoFrame
   | HTMLCanvasElement
   | OffscreenCanvas
   | HTMLImageElement
@@ -12,6 +13,8 @@ export type CompositorSource =
 export interface CompositorDimensions {
   width: number;
   height: number;
+  /** Original unrotated reference height used to scale maskPaddingPx proportionally when downscaling. */
+  referenceHeight?: number;
 }
 
 const EMPTY_MASK_PIXEL = new Uint8Array([0, 0, 0, 0]);
@@ -20,6 +23,12 @@ const EMPTY_MASK_PIXEL = new Uint8Array([0, 0, 0, 0]);
  * Returns the intrinsic pixel dimensions of a supported drawable source.
  */
 export function getSourceDimensions(source: CompositorSource): CompositorDimensions {
+  if (typeof VideoFrame !== 'undefined' && source instanceof VideoFrame) {
+    return {
+      width: source.displayWidth || source.codedWidth || 0,
+      height: source.displayHeight || source.codedHeight || 0,
+    };
+  }
   if (typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement) {
     return {
       width: source.videoWidth || 0,
@@ -30,6 +39,12 @@ export function getSourceDimensions(source: CompositorSource): CompositorDimensi
     return {
       width: source.naturalWidth || source.width || 0,
       height: source.naturalHeight || source.height || 0,
+    };
+  }
+  if ('displayWidth' in source) {
+    return {
+      width: source.displayWidth || source.codedWidth || 0,
+      height: source.displayHeight || source.codedHeight || 0,
     };
   }
   return {
@@ -354,7 +369,8 @@ export function renderBlurCanvas2D(
 
   if (regions.length === 0) return;
 
-  const padScale = height / Math.max(1, sourceDims.height);
+  const refHeight = renderDimensions?.referenceHeight ?? sourceDims.height;
+  const padScale = height / Math.max(1, refHeight);
   const scaledPadPx = config.maskPaddingPx * padScale;
   const maskCanvas = scratch?.maskCanvas ?? createScratchCanvas(width, height);
   const auxMaskCanvas = scratch?.auxMaskCanvas ?? createScratchCanvas(16, 16);
@@ -515,6 +531,8 @@ interface GlResources {
  */
 export class BlurCompositor {
   private readonly canvas: CompositorCanvas;
+  private fallback2dCanvas: CompositorCanvas | null = null;
+  private acquiredWebGL2 = false;
   private glRes: GlResources | null = null;
   private useFallback2d = false;
   private contextLostListener: ((event: Event) => void) | null = null;
@@ -535,6 +553,26 @@ export class BlurCompositor {
     this.initWebGL2();
   }
 
+  /**
+   * Returns the active canvas holding the latest rendered frame (switches to an
+   * internal 2D scratch canvas if WebGL2 context loss occurs after initialization).
+   */
+  get outputCanvas(): CompositorCanvas {
+    return this.useFallback2d && this.fallback2dCanvas
+      ? this.fallback2dCanvas
+      : this.canvas;
+  }
+
+  private getFallback2dTarget(width: number, height: number): CompositorCanvas {
+    if (!this.acquiredWebGL2) {
+      return this.canvas;
+    }
+    if (!this.fallback2dCanvas) {
+      this.fallback2dCanvas = createScratchCanvas(width, height);
+    }
+    return this.fallback2dCanvas;
+  }
+
   private initWebGL2(): void {
     try {
       const gl = this.canvas.getContext('webgl2', {
@@ -547,6 +585,7 @@ export class BlurCompositor {
         this.useFallback2d = true;
         return;
       }
+      this.acquiredWebGL2 = true;
 
       const listener = (event: Event) => {
         event.preventDefault();
@@ -630,8 +669,10 @@ export class BlurCompositor {
     }
 
     if (this.useFallback2d || !this.glRes) {
+      const width = Math.max(1, Math.round(renderDimensions?.width ?? sourceDims.width));
+      const height = Math.max(1, Math.round(renderDimensions?.height ?? sourceDims.height));
       renderBlurCanvas2D(
-        this.canvas,
+        this.getFallback2dTarget(width, height),
         source,
         regions,
         config,
@@ -657,7 +698,8 @@ export class BlurCompositor {
 
     const width = Math.max(1, Math.round(renderDimensions?.width ?? sourceDims.width));
     const height = Math.max(1, Math.round(renderDimensions?.height ?? sourceDims.height));
-    const padScale = height / Math.max(1, sourceDims.height);
+    const refHeight = renderDimensions?.referenceHeight ?? sourceDims.height;
+    const padScale = height / Math.max(1, refHeight);
     const scaledPadPx = config.maskPaddingPx * padScale;
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
@@ -786,7 +828,7 @@ export class BlurCompositor {
       this.useFallback2d = true;
       this.dispose();
       renderBlurCanvas2D(
-        this.canvas,
+        this.getFallback2dTarget(width, height),
         source,
         regions,
         config,

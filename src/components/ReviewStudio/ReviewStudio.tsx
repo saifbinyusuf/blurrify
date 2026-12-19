@@ -33,7 +33,7 @@ interface ReviewStudioProps {
   onSessionConfigChange: (next: SessionConfig) => void;
   onTrackOverride: (trackId: string, override: TrackOverride) => void;
   onResetOverrides: () => void;
-  onExportVideo: () => void;
+  onExportVideo: (options?: { preferDiskStream?: boolean }) => void;
   onRescan: () => void;
   onBackToSettings: () => void;
   onConvertAnother: () => void;
@@ -59,6 +59,7 @@ export function ReviewStudio({
   const previewRef = useRef<VideoPreviewHandle | null>(null);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [hoveredTrackId, setHoveredTrackId] = useState<string | null>(null);
+  const [streamToDisk, setStreamToDisk] = useState(false);
 
   const { scanResult } = result;
   const backendShort = t(`imageStudio.backendShort.${scanResult.backend}`);
@@ -121,7 +122,7 @@ export function ReviewStudio({
 
           <button
             type="button"
-            onClick={onExportVideo}
+            onClick={() => onExportVideo({ preferDiskStream: streamToDisk })}
             className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-contrast shadow-sm transition-colors hover:bg-accent-hover"
           >
             <Download className="size-4" aria-hidden="true" />
@@ -194,6 +195,22 @@ export function ReviewStudio({
                   />
                   <span>{t('reviewStudio.downscale720pToggle')}</span>
                 </label>
+
+                {capabilities?.fileSystemAccess && (
+                  <label
+                    htmlFor={`${baseId}-stream-disk-export`}
+                    className="flex cursor-pointer items-center gap-1.5 text-secondary"
+                  >
+                    <input
+                      id={`${baseId}-stream-disk-export`}
+                      type="checkbox"
+                      checked={streamToDisk}
+                      onChange={(e) => setStreamToDisk(e.target.checked)}
+                      className="size-3.5 rounded"
+                    />
+                    <span>{t('reviewStudio.streamToDiskToggle')}</span>
+                  </label>
+                )}
               </div>
             </div>
 

@@ -17,6 +17,7 @@ declare global {
 export type DurationBucket = '<30s' | '30s-2m' | '2m-5m' | '>5m';
 export type ResolutionBucket = '<=720p' | '1080p' | '>1080p';
 export type BatchSizeBucket = '1' | '2-5' | '6-20' | '>20';
+export type RealtimeRatioBucket = '<0.5x' | '0.5x-1x' | '1x-2x' | '>2x';
 
 export function bucketDuration(seconds: number): DurationBucket {
   if (seconds < 30) return '<30s';
@@ -37,6 +38,25 @@ export function bucketBatchSize(count: number): BatchSizeBucket {
   if (count <= 5) return '2-5';
   if (count <= 20) return '6-20';
   return '>20';
+}
+
+export function bucketRealtimeRatio(
+  durationSec: number,
+  exportMs: number,
+): RealtimeRatioBucket {
+  if (
+    !Number.isFinite(durationSec) ||
+    durationSec <= 0 ||
+    !Number.isFinite(exportMs) ||
+    exportMs <= 0
+  ) {
+    return '<0.5x';
+  }
+  const ratio = durationSec / (exportMs / 1000);
+  if (ratio < 0.5) return '<0.5x';
+  if (ratio < 1) return '0.5x-1x';
+  if (ratio < 2) return '1x-2x';
+  return '>2x';
 }
 
 export type TelemetryEventMap = {
