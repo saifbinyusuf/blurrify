@@ -1,0 +1,41 @@
+{
+  "version": "1.0.0",
+  "models": {
+    "yunet-2023mar": {
+      "url": "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx",
+      "bytes": 232589,
+      "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+      "license": "MIT"
+    },
+    "gender-lite": {
+      "url": "https://huggingface.co/onnxmodelzoo/gender_googlenet/resolve/main/gender_googlenet.onnx",
+      "bytes": 23935566,
+      "sha256": "af24a4eaa9eaf70913cc9a337a0387c86f11549cbd9bbc16bffeefcdcf88cbf4",
+      "license": "Apache-2.0"
+    },
+    "person-seg-lite": {
+      "url": "https://huggingface.co/Younicorn/rf-detr-seg-nano-ONNX/resolve/main/onnx/model_q8.onnx",
+      "bytes": 32630489,
+      "sha256": "8b23cb0a927f369a266bb44aa3c0c1dbbeee2f3e8151493e0c4d7b44af10b724",
+      "license": "Apache-2.0"
+    },
+    "person-seg-high": {
+      "url": "https://huggingface.co/Younicorn/rf-detr-seg-medium-ONNX/resolve/main/onnx/model_fp16.onnx",
+      "bytes": 65887389,
+      "sha256": "581f490d4727755c5c1365fc8eadf1553900818c3e637cb84fc4fa2230844fa3",
+      "license": "Apache-2.0"
+    },
+    "nudenet-320n": {
+      "url": "https://huggingface.co/zhangsongbo365/nudenet_onnx/resolve/main/320n.onnx",
+      "bytes": 12150158,
+      "sha256": "776773dd37d99aa2ffe63bec9f92a835d82f3e40d627ffb47d9c3455aec600aa",
+      "license": "AGPL-3.0"
+    },
+    "nudenet-640m": {
+      "url": "https://huggingface.co/zhangsongbo365/nudenet_onnx/resolve/main/640m.onnx",
+      "bytes": 103538690,
+      "sha256": "5fd488c39acfb268efb4a92bce4fbc95967c059bd7ee1c01026fcaf81aec5c9e",
+      "license": "AGPL-3.0"
+    }
+  }
+}

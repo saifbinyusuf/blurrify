@@ -18,6 +18,7 @@ interface HeaderProps {
   capabilities: BrowserCapabilities | null;
   pwa: PwaState;
   hasActiveMedia: boolean;
+  cachedModelsSummary?: { cached: number; total: number } | null;
   onResetHome: () => void;
   onOpenCapabilities: () => void;
   onOpenModels: () => void;
@@ -27,6 +28,7 @@ export function Header({
   capabilities,
   pwa,
   hasActiveMedia,
+  cachedModelsSummary,
   onResetHome,
   onOpenCapabilities,
   onOpenModels,
@@ -125,7 +127,14 @@ export function Header({
             className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border-strong bg-elevated px-3 py-1.5 text-xs font-medium text-secondary transition-colors hover:border-accent hover:text-primary"
           >
             <Package className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>{t('header.modelsButton')}</span>
+            <span>
+              {cachedModelsSummary && cachedModelsSummary.cached > 0
+                ? t('header.modelsButtonWithCount', {
+                    cached: cachedModelsSummary.cached,
+                    total: cachedModelsSummary.total,
+                  })
+                : t('header.modelsButton')}
+            </span>
           </button>
 
           {pwa.canInstall && (

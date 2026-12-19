@@ -11,19 +11,22 @@ import {
   validateDroppedFiles,
 } from '../lib/media';
 import { usePwa } from '../lib/usePwa';
+import { fetchModelManifest, getCacheStatus } from '../storage/modelCache';
 import type {
   AppPhase,
   BrowserCapabilities,
   LoadedMediaFile,
   MediaKind,
+  ModelCacheSummary,
   SessionConfig,
 } from '../types/pipeline';
 import { CapabilitiesDialog } from '../components/CapabilitiesDialog';
 import { CompatibilityBanner } from '../components/CompatibilityBanner';
 import { Dropzone } from '../components/Dropzone';
 import { Header } from '../components/Header';
+import { ImageBatchStudio } from '../components/ImageBatchStudio';
 import { MediaSummaryCard } from '../components/MediaSummaryCard';
-import { ModelRegistryDialog } from '../components/ModelRegistryDialog';
+import { ModelManagerDrawer } from '../components/ModelManagerDrawer';
 import { PresetConfigurator } from '../components/PresetConfigurator';
 
 const DEFAULT_CONFIG: SessionConfig = {
@@ -52,6 +55,51 @@ export function App() {
 
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
+  const [cachedModelsSummary, setCachedModelsSummary] = useState<{
+    cached: number;
+    total: number;
+  } | null>(null);
+
+  const refreshModelCacheSummary = useCallback(async () => {
+    try {
+      const manifest = await fetchModelManifest().catch(() => undefined);
+      const summary = await getCacheStatus(manifest);
+      setCachedModelsSummary({
+        cached: summary.cachedCount,
+        total: summary.totalCount,
+      });
+    } catch {
+      // Ignore cache API probe failures
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetchModelManifest()
+      .catch(() => undefined)
+      .then((manifest) => getCacheStatus(manifest))
+      .then((summary) => {
+        if (active) {
+          setCachedModelsSummary({
+            cached: summary.cachedCount,
+            total: summary.totalCount,
+          });
+        }
+      })
+      .catch(() => {
+        // Ignore cache API probe failures
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleModelCacheChange = useCallback((summary: ModelCacheSummary) => {
+    setCachedModelsSummary({
+      cached: summary.cachedCount,
+      total: summary.totalCount,
+    });
+  }, []);
 
   const mediaFilesRef = useRef<LoadedMediaFile[]>([]);
   useEffect(() => {
@@ -79,6 +127,12 @@ export function App() {
   useEffect(() => {
     if (phase === 'idle' || mediaFiles.length === 0) {
       document.title = t('app.titleLanding');
+    } else if (phase === 'reviewing' && mediaKind === 'image') {
+      const label =
+        mediaFiles.length === 1
+          ? mediaFiles[0].name
+          : t('config.imageBatchSummary', { count: mediaFiles.length });
+      document.title = t('app.titleImageStudio', { name: label });
     } else {
       const label =
         mediaFiles.length === 1
@@ -86,7 +140,7 @@ export function App() {
           : t('config.imageBatchSummary', { count: mediaFiles.length });
       document.title = t('app.titleConfigure', { name: label });
     }
-  }, [phase, mediaFiles, t]);
+  }, [phase, mediaKind, mediaFiles, t]);
 
   const revokeAllMedia = useCallback((files: LoadedMediaFile[]) => {
     for (const item of files) {
@@ -210,6 +264,7 @@ export function App() {
         capabilities={capabilities}
         pwa={pwa}
         hasActiveMedia={phase !== 'idle'}
+        cachedModelsSummary={cachedModelsSummary}
         onResetHome={handleResetHome}
         onOpenCapabilities={() => setCapabilitiesOpen(true)}
         onOpenModels={() => setModelsOpen(true)}
@@ -250,6 +305,22 @@ export function App() {
                 mode="landing"
               />
             </>
+          ) : phase === 'reviewing' && mediaKind === 'image' ? (
+            <ImageBatchStudio
+              files={mediaFiles}
+              sessionConfig={config}
+              capabilities={capabilities}
+              onUpdateSessionConfig={setConfig}
+              onAddImages={(files) => {
+                void handleAddImages(files);
+              }}
+              onRemoveImage={handleRemoveFile}
+              onBackToConfigure={() => setPhase('configuring')}
+              onResetHome={handleResetHome}
+              onCacheMutated={() => {
+                void refreshModelCacheSummary();
+              }}
+            />
           ) : (
             <section className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -273,7 +344,14 @@ export function App() {
 
                 <button
                   type="button"
-                  onClick={() => setFoundationNoticeOpen(true)}
+                  onClick={() => {
+                    if (mediaKind === 'image') {
+                      setFoundationNoticeOpen(false);
+                      setPhase('reviewing');
+                    } else {
+                      setFoundationNoticeOpen(true);
+                    }
+                  }}
                   className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-contrast shadow-sm transition-colors hover:bg-accent-hover"
                 >
                   <Play className="size-4 shrink-0" aria-hidden="true" />
@@ -382,9 +460,10 @@ export function App() {
         pwa={pwa}
       />
 
-      <ModelRegistryDialog
+      <ModelManagerDrawer
         open={modelsOpen}
         onClose={() => setModelsOpen(false)}
+        onCacheChange={handleModelCacheChange}
       />
     </div>
   );

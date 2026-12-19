@@ -75,7 +75,7 @@ export function PresetConfigurator({
               <label
                 key={id}
                 htmlFor={inputId}
-                className={`relative flex cursor-pointer flex-col justify-between rounded-xl border p-4 text-start transition-colors ${
+                className={`radio-pill relative flex cursor-pointer flex-col justify-between rounded-xl border p-4 text-start transition-colors ${
                   selected
                     ? 'border-accent bg-accent-soft/35 ring-1 ring-accent'
                     : 'border-border-strong bg-surface hover:border-accent/60'
@@ -88,7 +88,7 @@ export function PresetConfigurator({
                   value={id}
                   checked={selected}
                   onChange={() => update('preset', id)}
-                  className="visually-hidden"
+                  className="sr-radio"
                 />
                 <div>
                   <div className="flex items-center justify-between gap-2">
@@ -150,7 +150,7 @@ export function PresetConfigurator({
                     <label
                       key={opt.value}
                       htmlFor={optId}
-                      className={`cursor-pointer rounded-lg border p-2.5 text-start transition-colors ${
+                      className={`radio-pill cursor-pointer rounded-lg border p-2.5 text-start transition-colors ${
                         active
                           ? 'border-accent bg-accent-soft/35'
                           : 'border-border-strong bg-elevated hover:border-accent/60'
@@ -163,7 +163,7 @@ export function PresetConfigurator({
                         value={opt.value}
                         checked={active}
                         onChange={() => update('strictness', opt.value)}
-                        className="visually-hidden"
+                        className="sr-radio"
                       />
                       <span className="block text-xs font-semibold text-primary">
                         {opt.label}
@@ -207,7 +207,7 @@ export function PresetConfigurator({
                   <label
                     key={opt.value}
                     htmlFor={optId}
-                    className={`cursor-pointer rounded-lg border p-2.5 text-start transition-colors ${
+                    className={`radio-pill cursor-pointer rounded-lg border p-2.5 text-start transition-colors ${
                       active
                         ? 'border-accent bg-accent-soft/35'
                         : 'border-border-strong bg-elevated hover:border-accent/60'
@@ -220,7 +220,7 @@ export function PresetConfigurator({
                       value={opt.value}
                       checked={active}
                       onChange={() => update('tier', opt.value)}
-                      className="visually-hidden"
+                      className="sr-radio"
                     />
                     <span className="block text-xs font-semibold text-primary">
                       {opt.label}
@@ -252,7 +252,7 @@ export function PresetConfigurator({
                   <label
                     key={opt.value}
                     htmlFor={optId}
-                    className={`flex min-h-10 cursor-pointer items-center justify-center rounded-lg border px-2 py-2 text-center text-xs font-medium transition-colors ${
+                    className={`radio-pill flex min-h-10 cursor-pointer items-center justify-center rounded-lg border px-2 py-2 text-center text-xs font-medium transition-colors ${
                       active
                         ? 'border-accent bg-accent-soft/35 font-semibold text-primary'
                         : 'border-border-strong bg-elevated text-secondary hover:border-accent/60'
@@ -265,7 +265,7 @@ export function PresetConfigurator({
                       value={opt.value}
                       checked={active}
                       onChange={() => update('blurStyle', opt.value)}
-                      className="visually-hidden"
+                      className="sr-radio"
                     />
                     <span>{opt.label}</span>
                   </label>
@@ -282,7 +282,7 @@ export function PresetConfigurator({
               <div className="grid grid-cols-2 gap-2">
                 <label
                   htmlFor={`${baseId}-audio-keep`}
-                  className={`flex min-h-10 cursor-pointer items-center justify-center rounded-lg border px-2.5 py-2 text-center text-xs font-medium transition-colors ${
+                  className={`radio-pill flex min-h-10 cursor-pointer items-center justify-center rounded-lg border px-2.5 py-2 text-center text-xs font-medium transition-colors ${
                     !config.muteAudio
                       ? 'border-accent bg-accent-soft/35 font-semibold text-primary'
                       : 'border-border-strong bg-elevated text-secondary hover:border-accent/60'
@@ -294,14 +294,14 @@ export function PresetConfigurator({
                     name={`${baseId}-audio`}
                     checked={!config.muteAudio}
                     onChange={() => update('muteAudio', false)}
-                    className="visually-hidden"
+                    className="sr-radio"
                   />
                   <span>{t('config.audioPassthrough')}</span>
                 </label>
 
                 <label
                   htmlFor={`${baseId}-audio-mute`}
-                  className={`flex min-h-10 cursor-pointer items-center justify-center rounded-lg border px-2.5 py-2 text-center text-xs font-medium transition-colors ${
+                  className={`radio-pill flex min-h-10 cursor-pointer items-center justify-center rounded-lg border px-2.5 py-2 text-center text-xs font-medium transition-colors ${
                     config.muteAudio
                       ? 'border-accent bg-accent-soft/35 font-semibold text-primary'
                       : 'border-border-strong bg-elevated text-secondary hover:border-accent/60'
@@ -313,7 +313,7 @@ export function PresetConfigurator({
                     name={`${baseId}-audio`}
                     checked={config.muteAudio}
                     onChange={() => update('muteAudio', true)}
-                    className="visually-hidden"
+                    className="sr-radio"
                   />
                   <span>{t('config.audioMute')}</span>
                 </label>

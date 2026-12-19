@@ -14,6 +14,7 @@ export interface BlurRenderConfig {
   strictness: StrictnessLevel;
   confidenceThreshold: number;
   blurFemaleFaceInNsfwMode: boolean;
+  nsfwExtraClasses?: string[];
 }
 
 export interface CompactMask {
@@ -74,10 +75,70 @@ export interface WorkerProgressEvent {
   detail?: string;
 }
 
-// --- Phase 1 App Shell & Capability Types ---
+// --- App Shell & Capability Types ---
 
-export type AppPhase = 'idle' | 'configuring';
+export type AppPhase =
+  | 'idle'
+  | 'configuring'
+  | 'downloading_models'
+  | 'scanning'
+  | 'reviewing'
+  | 'exporting'
+  | 'done'
+  | 'error';
 export type MediaKind = 'video' | 'image';
+
+export interface ModelManifestEntry {
+  url: string;
+  bytes: number;
+  sha256: string;
+  license: 'Apache-2.0' | 'MIT' | 'AGPL-3.0';
+}
+
+export interface ModelManifest {
+  version: string;
+  models: Record<string, ModelManifestEntry>;
+}
+
+export interface ModelCacheEntryStatus {
+  modelId: string;
+  cached: boolean;
+  bytes: number;
+  expectedBytes: number;
+  sha256: string | null;
+  cachedAt: string | null;
+  url: string;
+  license: 'Apache-2.0' | 'MIT' | 'AGPL-3.0';
+}
+
+export interface ModelCacheSummary {
+  cacheAvailable: boolean;
+  entries: Record<string, ModelCacheEntryStatus>;
+  cachedCount: number;
+  totalCount: number;
+  cachedBytes: number;
+  totalBytes: number;
+}
+
+export interface ModelDownloadProgress {
+  modelId: string;
+  loadedBytes: number;
+  totalBytes: number;
+  percent: number;
+}
+
+export interface LoadedModelTelemetry {
+  modelId: string;
+  cached: boolean;
+  backend: ExecutionBackend;
+}
+
+export interface ImageAnalysisResult {
+  scanResult: ScanResult;
+  inferenceMs: number;
+  modelLoadMs: number;
+  modelsLoaded: LoadedModelTelemetry[];
+}
 
 export interface LoadedMediaFile {
   id: string;
