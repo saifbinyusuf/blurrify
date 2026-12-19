@@ -105,6 +105,7 @@ export function decodeRfDetrSegOutputs(params: {
   scoreThreshold: number;
   nmsThreshold?: number;
   maxDetections?: number;
+  maskMaxSide?: number;
 }): PersonSegDetection[] {
   const {
     boxes,
@@ -116,6 +117,7 @@ export function decodeRfDetrSegOutputs(params: {
     scoreThreshold,
     nmsThreshold = 0.65,
     maxDetections = 50,
+    maskMaxSide = 160,
   } = params;
 
   const numQueries = boxesDims[1] ?? logitsDims[1] ?? 0;
@@ -155,7 +157,7 @@ export function decodeRfDetrSegOutputs(params: {
     confidence: det.confidence,
     mask:
       masks && maskH > 0 && maskW > 0
-        ? extractCompactMaskForBox(masks, det.queryIndex, maskH, maskW, det.bbox)
+        ? extractCompactMaskForBox(masks, det.queryIndex, maskH, maskW, det.bbox, maskMaxSide)
         : undefined,
   }));
 }
@@ -167,6 +169,7 @@ export async function detectPersonsRfDetrSeg(
   options?: {
     scoreThreshold?: number;
     nmsThreshold?: number;
+    maskMaxSide?: number;
     onProgress?: (progress: ModelDownloadProgress) => void;
     signal?: AbortSignal;
   },
@@ -223,6 +226,7 @@ export async function detectPersonsRfDetrSeg(
       masksDims: masksTensor?.dims,
       scoreThreshold: options?.scoreThreshold ?? 0.25,
       nmsThreshold: options?.nmsThreshold ?? 0.65,
+      maskMaxSide: options?.maskMaxSide,
     });
 
     return { persons, backend, fromCache };

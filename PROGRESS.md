@@ -1,7 +1,7 @@
 # blurrify — Implementation Progress
 
 > **Brand:** `blurrify` *(configured in [`src/config/brand.ts`](./src/config/brand.ts))*  
-> **Current Status:** Phase 2 Complete — Next: **Phase 3 (Pass 1 Video Scanner & Tracker)**  
+> **Current Status:** Phase 3 Complete — Next: **Phase 4 (Interactive Review Studio)**  
 > **Last Updated:** 2026-12-19  
 > **Specification:** [`SPEC.md`](./SPEC.md)
 
@@ -13,7 +13,7 @@
 | :--- | :--- | :--- | :--- |
 | **Phase 1: Foundation** | Vite + React + TS + Tailwind scaffold, Dark/Light theme, `en.json`, PWA base, Dropzone, `public/_headers`, capability check | ✅ Complete | App builds cleanly, passes PWA install check, displays browser/WebGPU capability status. |
 | **Phase 2: Model Cache & Image MVP** | `modelCache.ts` (HF Hub + SHA-256 + Cache API), `ml.worker.ts` (YuNet, Gender, Person Seg, NudeNet), WebGL2 blur compositor, single/batch Image Blur UI | ✅ Complete | All 4 presets blur test images in `<1s`, batch ZIP download works, zero app/tensor errors. |
-| **Phase 3: Pass 1 Video Scanner & Tracker** | Mediabunny demux + WebCodecs `VideoDecoder`, scene-cut detector, ByteTrack-lite tracker, bidirectional gender voting, temporal padding | ⬜ Not Started | Unit tests pass for tracker/voting/padding; 1-min 1080p clip scans cleanly with persistent `trackId`s. |
+| **Phase 3: Pass 1 Video Scanner & Tracker** | Mediabunny demux + WebCodecs `VideoDecoder`, scene-cut detector, ByteTrack-lite tracker, bidirectional gender voting, temporal padding | ✅ Complete | Unit tests pass for tracker/voting/padding; 1-min 1080p clip scans cleanly with persistent `trackId`s. |
 | **Phase 4: Interactive Review Studio** | Scrubbable preview overlay via `requestVideoFrameCallback`, Track Override sidebar (`Auto`/`Blur`/`Unblur`), instant style controls, Auto-Convert fast path | ⬜ Not Started | Toggling style/strictness/overrides updates preview instantaneously without re-running ML. |
 | **Phase 5: Pass 2 Video Export & Guardrails** | WebCodecs `VideoEncoder` codec ladder, Mediabunny MP4/WebM muxing, lossless audio passthrough + Mute toggle, mobile 720p downscale guardrail | ⬜ Not Started | 5-min 1080p export completes with flat RAM (`VideoFrame.close()` verified), audio stays synced, H.264/VP9 plays across players. |
 | **Phase 6: Offline Audit, Analytics & Launch** | Umami + CF Web Analytics hooks, Airplane-Mode E2E test, Cloudflare Pages deployment, README & MIT/Model license notices | ⬜ Not Started | DevTools confirms 0 network bytes during offline conversion; live URL deployed at `$0/mo`. |
@@ -42,12 +42,12 @@
 - [x] Build [`src/components/ImageBatchStudio.tsx`](./src/components/ImageBatchStudio.tsx) supporting all 4 presets, instant zero-rescan style controls (`Gaussian`/`Pixelate`/`Solid Black`, intensity, mask padding, `Balanced`/`Strict`, `FACE_FEMALE` & extra awrah classes, `Auto`/`Blur`/`Unblur` per-region overrides), Compare Original toggle, 1-Click Auto-Convert, individual download, and client-side `.zip` batch export.
 - [x] Verified `<1s` warm inference across all 4 presets in live Chromium (WebGPU + WebGL2), working `.zip` batch export, persistent offline model caching, and zero app/WebGL/tensor errors.
 
-### Phase 3: Pass 1 Video Scanner & Tracker — ⬜ Not Started
-- [ ] Integrate Mediabunny demuxing and WebCodecs `VideoDecoder` in `src/workers/video.worker.ts` with `decoder.decodeQueueSize >= 8` backpressure and strict `try/finally` `VideoFrame.close()`.
-- [ ] Implement adaptive frame sampling (`5–8 fps` Standard / `10–12 fps` High) and `16×16` luminance histogram scene-cut detection.
-- [ ] Implement `src/ml/tracker.ts` (ByteTrack-lite IoU + linear centroid velocity association, compact quantized `128×128`/`160×160` `alphaData` masks).
-- [ ] Implement `src/ml/voting.ts` (confidence-weighted bidirectional gender voting across `trackId`s + `±temporalPaddingSec` lead/lag expansion clamped at scene cuts).
-- [ ] Add Vitest unit tests for IoU matching, occlusion re-identification, gender voting, scene-cut boundary clamping, and temporal interval merging.
+### Phase 3: Pass 1 Video Scanner & Tracker — ✅ Complete
+- [x] Integrate Mediabunny (`mediabunny@1.66.8`) demuxing and WebCodecs `VideoDecoder` in [`src/workers/video.worker.ts`](./src/workers/video.worker.ts) (orchestrated with [`src/workers/ml.worker.ts`](./src/workers/ml.worker.ts) via zero-copy `MessageChannel` in [`src/video/videoClient.ts`](./src/video/videoClient.ts) and [`src/ml/mlClient.ts`](./src/ml/mlClient.ts)) with container rotation (`0|90|180|270`), dual backpressure (`decoder.decodeQueueSize >= 8 || inFlightMlFrames >= 2`), and strict synchronous `try/finally` `VideoFrame.close()`.
+- [x] Implement adaptive frame sampling (`5–8 fps` Standard / `10–12 fps` High) and `16×16` BT.601 luminance histogram + spatial MAD scene-cut detection ([`src/ml/sceneCut.ts`](./src/ml/sceneCut.ts)) with cooldown and flat-exposure bin-boundary guard (`spatialMad >= 0.08`).
+- [x] Implement [`src/ml/tracker.ts`](./src/ml/tracker.ts) (ByteTrack-lite two-stage Kuhn-Munkres/Hungarian assignment, linear centroid velocity prediction, `<= 0.5s` occlusion re-identification, scene-cut track breaking, `awrah_region` label isolation, and `<= 128px` quantized `CompactMask` alpha data).
+- [x] Implement [`src/ml/voting.ts`](./src/ml/voting.ts) (portrait-safe upper-`62%` face-to-person association, confidence-weighted bidirectional gender voting across `trackId`s, scene-cut-clamped `±temporalPaddingSec` lead/lag expansion, and temporal interval merging), reused across [`src/ml/imagePipeline.ts`](./src/ml/imagePipeline.ts) and [`src/render/filterTracks.ts`](./src/render/filterTracks.ts).
+- [x] Build [`src/components/ScanProgress.tsx`](./src/components/ScanProgress.tsx) (determinate/indeterminate native `<progress>`, live FPS/ETA/frame stats, Cancel button) and [`src/components/VideoScanSummary.tsx`](./src/components/VideoScanSummary.tsx), plus Vitest unit tests ([`tests/sceneCut.test.ts`](./tests/sceneCut.test.ts), [`tests/tracker.test.ts`](./tests/tracker.test.ts), [`tests/voting.test.ts`](./tests/voting.test.ts)).
 
 ### Phase 4: Interactive Review Studio — ⬜ Not Started
 - [ ] Implement `src/render/maskInterpolator.ts` for linear bounding-box and compact mask interpolation between keyframes.
@@ -80,27 +80,29 @@
 - **ONNX Runtime Web & Cloudflare Pages 25 MiB Asset Limit:** `onnxruntime-web@1.31.1`'s `asyncify.wasm` (27.4 MiB) and `jsep.wasm` (28.2 MiB) exceed Cloudflare Pages' 25 MiB per-file cap. Configured `vite.config.ts` to emit ONLY `ort-wasm-simd-threaded.jspi.{wasm,mjs}` (17.09 MiB, full WebGPU + WASM EP) and `ort-wasm-simd-threaded.{wasm,mjs}` (14.16 MiB, universal WASM fallback) under `/ort/`, aliased to the `*.min.mjs` external-wasm builds (preventing 32 MB of duplicate `.wasm` bundling in `dist/assets/`), excluded `ort/*.wasm` and `**/*.onnx` from Workbox precaching, and enabled `CacheFirst` runtime caching (`blurrify-ort-runtime-v1`).
 - **Verified Model Registry & Integrity:** Pinned all 6 public Hugging Face Hub ONNX models in [`public/models-manifest.json`](./public/models-manifest.json) and [`src/config/models.ts`](./src/config/models.ts) with exact byte lengths, SHA-256 (`lfs.oid`) digests, and verified upstream licenses (`MIT` for YuNet, `Apache-2.0` for Adience GoogleNet Gender & RF-DETR-Seg, `AGPL-3.0` for NudeNet v3). Corrupted/mismatched downloads are rejected and never persisted in Cache API.
 - **WebGL2 Blur Compositor & Store-Mode Batch ZIP:** [`src/render/webglBlur.ts`](./src/render/webglBlur.ts) runs separable multi-pass Gaussian blur, mosaic/pixelate, and solid black shaders with isotropic 8-direction silhouette mask dilation and automatic Canvas 2D fallback on unsupported browsers or context loss. [`src/lib/imageExport.ts`](./src/lib/imageExport.ts) packages multi-image batches using `fflate` store mode (`level: 0`) for instant lossless `.zip` generation.
+- **Pass 1 Video Pipeline (Mediabunny `1.66.8` + Direct `MessageChannel` Streaming):** [`src/workers/video.worker.ts`](./src/workers/video.worker.ts) demuxes with `Input` / `BlobSource` / `EncodedPacketSink` using Mediabunny `1.66.8`'s async `InputVideoTrack` getters (`getDisplayWidth/Height`, `getRotation`, `getCodec`, `getDecoderConfig`, `computePacketStats`, `computeDuration`), decodes via native WebCodecs `VideoDecoder` (skipping leading delta packets until first keyframe and closing every `VideoFrame` synchronously inside `try/finally`), and transfers sampled `ImageBitmap`s directly to the singleton [`src/workers/ml.worker.ts`](./src/workers/ml.worker.ts) over a dedicated `MessageChannel` with dual backpressure (`decodeQueueSize >= 8 || inFlightMlFrames >= 2`, plus a `50ms` safety wake timer) and `linkedAbort` cancellation.
+- **Scene-Cut Detection & Flat-Exposure Guard:** [`src/ml/sceneCut.ts`](./src/ml/sceneCut.ts) evaluates `16×16` BT.601 luminance histograms + spatial MAD between every consecutive decoded frame. Histogram-driven triggers require `spatialMad >= 0.08` so subtle exposure shifts crossing a 16-bin boundary cannot false-trigger, while `spatialMad >= 0.36` still catches equal-luma spatial cuts.
+- **ByteTrack-Lite Hungarian Association & Portrait-Safe Face Matching:** [`src/ml/tracker.ts`](./src/ml/tracker.ts) uses Kuhn-Munkres (`solveMaxWeightAssignment`) two-stage association with EMA-smoothed centroid velocity prediction, `<= 0.5s` occlusion re-ID, scene-cut track breaking, `awrah_region` label isolation, and `<= 128px` quantized masks. [`src/ml/voting.ts`](./src/ml/voting.ts) defaults `upperYRatio = 0.62` (tuned from live E2E where close-up portraits with headwear placed the face center around `55–58%` of person box height) while still rejecting lower-body detections.
 
 ---
 
-## Latest Verification Snapshot (Phase 2 — 2026-12-19)
+## Latest Verification Snapshot (Phase 3 — 2026-12-19)
 
 - `npm run typecheck`: Passed (`0` errors).
 - `npm run lint`: Passed (`0` errors, `0` warnings).
-- `npm test`: Passed (`7` test files, `39/39` tests passed — covering capabilities, media, models/SHA-256, theme, modelCache, detectors/NMS/fp16/filtering, and imageExport/ZIP round-trip).
-- `npm run build`: Passed in `322ms` (`dist/sw.js` with `22` precache entries / `691.76 KiB`, `0` `.onnx` assets, `blurrify-ort-runtime-v1` runtime caching, `dist/ort/` containing all 4 canonical files `<= 17.09 MiB`, `dist/models-manifest.json` present, `0` duplicate `.wasm` in `dist/assets/`).
-- Live Chromium E2E (`http://127.0.0.1:4173/`, WebGPU + WebGL2) on 2 real test portraits (`portrait-woman.jpg` 512×512, `person-man.jpg` 548×342):
-  - **Model Cache Manager:** All 6 models + license badges render cleanly; HF Hub downloads passed SHA-256 verification and persisted across page reload (`Models · 1/6` → `3/6` → `4/6`).
-  - **`all_faces` (YuNet):** `39 ms` (`1` face at `91%` on `portrait-woman.jpg`; `3` faces on `person-man.jpg`). Verified live `Gaussian Blur` / `Pixelate` / `Solid Black` switching, `Unblur`/`Auto` overrides, single image download (`portrait-woman-blurred.jpg`), and batch ZIP (`blurrify-batch-2.zip` verified via `unzip -l`: `68,639 B` + `57,648 B`).
-  - **`women` (RF-DETR-Seg Nano Q8 + YuNet + GoogleNet Gender):** `722 ms` cold (`Face · Female` `91%`, `1` blurred in Balanced) and `488 ms` warm (`17` people segmented including `Person · Male` `96%`; toggling `Strict` jumped instantaneously from `1` → `7` blurred).
-  - **`men` (cached models, 0 re-downloads):** `484 ms` warm on `person-man.jpg`, crisp full-body silhouette segmentation mask blur confirmed visually via screenshot.
-  - **`nsfw_awrah` (NudeNet v3 `320n`):** `24 ms` (`0` on `person-man.jpg`) and `555 ms` cold (`FACE_FEMALE` `76%` on `portrait-woman.jpg`; toggling `Also blur female faces in NSFW mode` updated instantaneously from `0` → `1` blurred).
-  - **Console:** `0` app JS errors, `0` WebGL/tensor errors, `0` warnings. *(Note: ORT Web Emscripten stderr prints 2 harmless `VerifyEachNodeIsAssignedToAnEp` notices on initial session creation when shape ops stay on CPU.)*
+- `npm test`: Passed (`10` test files, `61/61` tests passed — adding `sceneCut.test.ts` `5`, `tracker.test.ts` `9`, and `voting.test.ts` `8` to all 39 Phase 1–2 tests).
+- `npm run build`: Passed in `351ms` (`dist/sw.js` with `23` precache entries / `1092.15 KiB`, `0` `.onnx` / `.wasm` precached, `dist/ort/` containing all 4 canonical files `<= 17.09 MiB`, `ml.worker` `41.90 kB`, `video.worker` `371.23 kB`).
+- Live Chromium E2E (`http://127.0.0.1:4173/`, WebGPU + MP4 H.264, cached models preserved in `blurrify-models-v1`):
+  - **Moving-portrait 1080p clip with scene cut (`6s`, `178` frames, `30 fps`, hard cut at `3.0s`, `women` preset):** Decoded `178 / 178` frames, ML-sampled `30` at `5 fps`, completed in `14.72s` on `WebGPU`. Detected exact scene cut at **`2.97s`** and produced **2** persistent tracks with zero duplicate fallback face tracks: `person-1` (`0.00s → 2.97s`, `Female 100%`, `Silhouette Mask`, `15` keyframes) and `person-2` (`2.97s → 5.93s`, `Female 100%`, `Silhouette Mask`, `15` keyframes).
+  - **60-second 1080p benchmark clip (`1800` frames, `30 fps`, hard cuts at `20.0s` & `40.0s`, `all_faces` preset):** Decoded `1800 / 1800` frames, ML-sampled `450` at `8 fps`, completed in **`11.40s`** (`~158 fps`, **`5.26×` faster than real-time**) on `WebGPU`, detecting exact scene cuts at **`20.00s`** and **`40.00s`**.
+  - **Cancel flow:** Clicking `Cancel Scan` mid-scan at `47%` aborted cleanly and immediately returned to `Session Configuration`.
+  - **Console:** `0` app JS errors, `0` WebCodecs/`VideoFrame`/tensor errors, `0` warnings (only the 2 expected ORT `VerifyEachNodeIsAssignedToAnEp` notices on initial session creation).
 
 ---
 
 ## Session Log
 
+- **2026-12-19 (Phase 3):** Completed **Phase 3: Pass 1 Video Scanner & Tracker** (`mediabunny@1.66.8` + WebCodecs `VideoDecoder`, zero-copy `MessageChannel` worker pipeline, dual backpressure, `16×16` luminance histogram + spatial MAD scene-cut detector, ByteTrack-lite Hungarian tracker with `<= 128px` masks, bidirectional gender voting + scene-cut-clamped temporal padding with portrait-safe `upperYRatio = 0.62`, `ScanProgress` & `VideoScanSummary` UI, `61/61` unit tests, and live Chromium E2E across both a 6s moving-portrait scene-cut clip and a 60s 1080p benchmark clip plus mid-scan cancellation).
 - **2026-12-19 (Phase 2):** Completed **Phase 2: Model Cache & Image MVP** (SHA-256 Cache API storage, slide-over Model Manager Drawer, `onnxruntime-web@1.31.1` JSPI/WASM dynamic worker runtime, YuNet + Adience GoogleNet Gender + RF-DETR-Seg + NudeNet v3 wrappers, WebGL2/Canvas 2D blur compositor, `ImageBatchStudio`, `fflate` batch ZIP export, `39/39` unit tests, and full live Chromium E2E across all 4 presets under `<1s` warm inference).
 
 - **2026-12-19:** Created [`PROGRESS.md`](./PROGRESS.md) capturing Phase 1 completion, remaining Phases 2–6 checklists, architectural decisions, and latest verification snapshot; initialized Git and linked remote repository `https://github.com/saifbinyusuf/blurrify.git`.

@@ -4,6 +4,8 @@
     "titleLanding": "blurrify — Local AI Privacy & Modesty Blur",
     "titleConfigure": "Configure {name} — blurrify",
     "titleImageStudio": "Image Blur Studio — {name} — blurrify",
+    "titleVideoScan": "Scanning {name} — blurrify",
+    "titleVideoSummary": "Scan Complete — {name} — blurrify",
     "tagline": "100% Local · Zero Uploads · Works Offline"
   },
   "header": {
@@ -100,10 +102,9 @@
     "videoSummary": "Video",
     "imageBatchSummary": "{count} image(s) queued",
     "unknownDimensions": "Dimensions pending",
-    "startButtonVideo": "Prepare Local Scan",
+    "startButtonVideo": "Scan & Track Video",
     "startButtonImages": "Scan & Blur Images",
-    "foundationTitle": "Video Scanning Activates in Phase 3",
-    "foundationBody": "Image blurring is now live (drop JPG/PNG/WebP to test all 4 presets). Your selected video preset ({preset}), {tier} tier (~{size} on-demand models), and local {backend} runtime diagnostics are ready for Phase 3 two-pass video scanning."
+    "videoDecoderMissing": "WebCodecs VideoDecoder is unavailable in this browser. Image blurring still works locally."
   },
   "capabilitiesDialog": {
     "title": "Runtime & Codec Capabilities",
@@ -221,6 +222,42 @@
       "wasm_mt": "WASM MT",
       "wasm_st": "WASM ST"
     }
+  },
+  "videoScan": {
+    "downloadingHeading": "Downloading & verifying AI model",
+    "scanningHeading": "Pass 1: Scanning & tracking video",
+    "preparingDetail": "Opening container and initializing local runtime…",
+    "privacyHint": "All demuxing, decoding, detection, and tracking run locally in Web Workers. Zero bytes are uploaded.",
+    "cancelButton": "Cancel Scan",
+    "framesLabel": "Decoded Frames",
+    "fpsLabel": "Scan Speed",
+    "fpsValue": "{fps} fps",
+    "etaLabel": "ETA",
+    "etaCalculating": "Calculating…",
+    "backendLabel": "Backend",
+    "percentLabel": "{percent}%",
+    "errorHeading": "Video scan failed",
+    "retryButton": "Retry Scan",
+    "backToSettings": "Back to Settings",
+    "completeTitle": "Pass 1 Scan Complete",
+    "completeSubtitle": "Found {tracks} persistent track(s) and {cuts} scene cut(s) across {frames} decoded frames ({sampled} ML-sampled at {sampleFps} fps).",
+    "phase4Hint": "Interactive playback overlay, per-track overrides (Auto / Blur / Unblur), and instant style tweaks connect to this ScanResult in Phase 4.",
+    "rescanButton": "Re-Scan Video",
+    "convertAnother": "Convert Another",
+    "metricResolution": "Resolution / FPS",
+    "metricDuration": "Scan Time",
+    "metricFrames": "Decoded / Sampled",
+    "metricSceneCuts": "Scene Cuts",
+    "metricTracks": "Persistent Tracks",
+    "metricBackend": "ML Backend",
+    "sceneCutsTitle": "Detected Scene Cuts",
+    "sceneCutsEmpty": "No hard scene cuts detected — treated as a single continuous shot.",
+    "tracksTitle": "Tracked Subjects",
+    "tracksEmpty": "No subjects met the active detection thresholds in this clip. Try a different preset or verify the clip contains visible faces or people.",
+    "keyframesBadge": "{count} keyframe(s)",
+    "maskBadge": "Silhouette Mask",
+    "boxBadge": "Rounded Box",
+    "spanValue": "{start} → {end}"
   },
   "footer": {
     "privacy": "Zero server compute · Zero media uploads · MIT application source",

@@ -3,6 +3,7 @@ import type {
   ImageAnalysisResult,
   PresetMode,
   QualityTier,
+  VideoScanResult,
   WorkerProgressEvent,
 } from '../types/pipeline';
 import type { MlWorkerRequest, MlWorkerResponse } from '../workers/ml.worker';
@@ -82,6 +83,16 @@ class MlClient {
 
     const bitmap =
       source instanceof ImageBitmap ? source : await createImageBitmap(source);
+    if (options.signal?.aborted) {
+      if (!(source instanceof ImageBitmap)) {
+        try {
+          bitmap.close();
+        } catch {
+          // Already closed
+        }
+      }
+      throw new DOMException('Analysis cancelled', 'AbortError');
+    }
     const width = bitmap.width;
     const height = bitmap.height;
 
@@ -156,6 +167,62 @@ class MlClient {
       return { downloaded: response.downloaded, skipped: response.skipped };
     } finally {
       options?.signal?.removeEventListener('abort', handleAbort);
+    }
+  }
+
+  async startVideoScan(
+    port: MessagePort,
+    options: {
+      mediaId: string;
+      preset: PresetMode;
+      tier: QualityTier;
+      temporalPaddingSec: number;
+      onProgress?: (event: WorkerProgressEvent) => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<VideoScanResult> {
+    if (options.signal?.aborted) {
+      try {
+        port.close();
+      } catch {
+        // Already closed
+      }
+      throw new DOMException('Video scan cancelled', 'AbortError');
+    }
+
+    const worker = this.ensureWorker();
+    const id = this.allocateId('vscan');
+
+    const handleAbort = () => {
+      this.cancelRequest(id);
+    };
+    options.signal?.addEventListener('abort', handleAbort, { once: true });
+
+    try {
+      const response = await new Promise<MlWorkerResponse>((resolve, reject) => {
+        this.pending.set(id, {
+          resolve,
+          reject,
+          onProgress: options.onProgress,
+        });
+        const message: MlWorkerRequest = {
+          type: 'startVideoScan',
+          id,
+          mediaId: options.mediaId,
+          preset: options.preset,
+          tier: options.tier,
+          temporalPaddingSec: options.temporalPaddingSec,
+          port,
+        };
+        worker.postMessage(message, [port]);
+      });
+
+      if (response.type !== 'videoScanResult') {
+        throw new Error('Unexpected ML worker video scan response');
+      }
+      return response.result;
+    } finally {
+      options.signal?.removeEventListener('abort', handleAbort);
     }
   }
 

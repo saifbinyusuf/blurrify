@@ -426,29 +426,69 @@ dialog.model-drawer {
   }
 }
 
-/* Branded native progress bar */
+/* Branded native progress bar (determinate + indeterminate per Modern Web Guidance) */
 .blurrify-progress {
+  --progress-bar-radius: 999px;
+  --progress-bar-track: var(--bg-subtle);
+  --progress-bar-fill: var(--accent);
+  --progress-bar-indeterminate-size: 32%;
+  --progress-bar-indeterminate-animation-duration: 1.4s;
+
   inline-size: 100%;
-  block-size: 0.45rem;
+  block-size: 0.48rem;
   appearance: none;
-  border: 0;
-  border-radius: 999px;
-  overflow: hidden;
-  background-color: var(--bg-subtle);
+  border: 0 solid;
+  border-radius: var(--progress-bar-radius);
+  overflow: clip;
+  container-type: inline-size;
+  background: var(--progress-bar-track);
+
+  @media (prefers-reduced-motion: reduce) {
+    --progress-bar-indeterminate-animation-duration: 10s;
+  }
+}
+
+.blurrify-progress:dir(rtl) {
+  --progress-bar-indeterminate-animation: progress-bar-indeterminate
+    var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+}
+
+.blurrify-progress:indeterminate {
+  --progress-bar-animation: var(
+    --progress-bar-indeterminate-animation,
+    progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration)
+      infinite linear
+  );
 }
 
 .blurrify-progress::-webkit-progress-bar {
-  background-color: var(--bg-subtle);
-  border-radius: 999px;
+  background: transparent;
 }
 
 .blurrify-progress::-webkit-progress-value {
-  background-color: var(--accent);
-  border-radius: 999px;
-  transition: width 0.12s ease;
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.2s ease;
+  animation: var(--progress-bar-animation, revert-rule);
 }
 
 .blurrify-progress::-moz-progress-bar {
-  background-color: var(--accent);
-  border-radius: 999px;
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.2s ease;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+
+@keyframes progress-bar-indeterminate {
+  from,
+  to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
 }

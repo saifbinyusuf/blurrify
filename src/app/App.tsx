@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Play } from 'lucide-react';
-import { estimateDownloadBytes, formatBytes } from '../config/models';
+import { ArrowLeft, Play } from 'lucide-react';
+import { bucketDuration, trackEvent } from '../analytics/telemetry';
 import { useI18n } from '../i18n';
 import {
   detectBrowserCapabilities,
@@ -19,7 +19,10 @@ import type {
   MediaKind,
   ModelCacheSummary,
   SessionConfig,
+  VideoScanResult,
+  WorkerProgressEvent,
 } from '../types/pipeline';
+import { videoClient } from '../video/videoClient';
 import { CapabilitiesDialog } from '../components/CapabilitiesDialog';
 import { CompatibilityBanner } from '../components/CompatibilityBanner';
 import { Dropzone } from '../components/Dropzone';
@@ -28,6 +31,8 @@ import { ImageBatchStudio } from '../components/ImageBatchStudio';
 import { MediaSummaryCard } from '../components/MediaSummaryCard';
 import { ModelManagerDrawer } from '../components/ModelManagerDrawer';
 import { PresetConfigurator } from '../components/PresetConfigurator';
+import { ScanProgress } from '../components/ScanProgress';
+import { VideoScanSummary } from '../components/VideoScanSummary';
 
 const DEFAULT_CONFIG: SessionConfig = {
   preset: 'women',
@@ -51,7 +56,12 @@ export function App() {
   const [mediaFiles, setMediaFiles] = useState<LoadedMediaFile[]>([]);
   const [dropError, setDropError] = useState<string | null>(null);
   const [config, setConfig] = useState<SessionConfig>(DEFAULT_CONFIG);
-  const [foundationNoticeOpen, setFoundationNoticeOpen] = useState(false);
+  const [videoScanProgress, setVideoScanProgress] =
+    useState<WorkerProgressEvent | null>(null);
+  const [videoScanResult, setVideoScanResult] =
+    useState<VideoScanResult | null>(null);
+  const [videoScanError, setVideoScanError] = useState<string | null>(null);
+  const videoScanAbortRef = useRef<AbortController | null>(null);
 
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
@@ -108,6 +118,7 @@ export function App() {
 
   useEffect(() => {
     return () => {
+      videoScanAbortRef.current?.abort();
       for (const item of mediaFilesRef.current) {
         URL.revokeObjectURL(item.objectUrl);
       }
@@ -127,6 +138,13 @@ export function App() {
   useEffect(() => {
     if (phase === 'idle' || mediaFiles.length === 0) {
       document.title = t('app.titleLanding');
+    } else if (
+      (phase === 'downloading_models' || phase === 'scanning') &&
+      mediaKind === 'video'
+    ) {
+      document.title = t('app.titleVideoScan', { name: mediaFiles[0].name });
+    } else if (phase === 'reviewing' && mediaKind === 'video') {
+      document.title = t('app.titleVideoSummary', { name: mediaFiles[0].name });
     } else if (phase === 'reviewing' && mediaKind === 'image') {
       const label =
         mediaFiles.length === 1
@@ -149,14 +167,93 @@ export function App() {
   }, []);
 
   const handleResetHome = useCallback(() => {
+    videoScanAbortRef.current?.abort();
+    videoScanAbortRef.current = null;
     setMediaFiles((prev) => {
       revokeAllMedia(prev);
       return [];
     });
     setPhase('idle');
     setDropError(null);
-    setFoundationNoticeOpen(false);
+    setVideoScanProgress(null);
+    setVideoScanResult(null);
+    setVideoScanError(null);
   }, [revokeAllMedia]);
+
+  const handleStartVideoScan = useCallback(async () => {
+    const videoFile = mediaFiles[0];
+    if (!videoFile || mediaKind !== 'video') return;
+
+    videoScanAbortRef.current?.abort();
+    const controller = new AbortController();
+    videoScanAbortRef.current = controller;
+
+    setVideoScanError(null);
+    setVideoScanResult(null);
+    setVideoScanProgress(null);
+    setPhase('scanning');
+
+    try {
+      const result = await videoClient.scanVideoPass1(videoFile.file, {
+        mediaId: videoFile.id,
+        preset: config.preset,
+        tier: config.tier,
+        temporalPaddingSec: 0.3,
+        signal: controller.signal,
+        onProgress: (event) => {
+          setVideoScanProgress(event);
+          if (event.phase === 'downloading') {
+            setPhase('downloading_models');
+          } else if (event.phase === 'scanning') {
+            setPhase('scanning');
+          }
+        },
+      });
+
+      if (controller.signal.aborted) return;
+
+      setVideoScanResult(result);
+      setPhase('reviewing');
+      void refreshModelCacheSummary();
+
+      for (const m of result.modelsLoaded) {
+        trackEvent('model_loaded', {
+          model_group: m.modelId,
+          tier: config.tier,
+          cached: m.cached,
+          backend: m.backend,
+        });
+      }
+      trackEvent('scan_completed', {
+        media_type: 'video',
+        mode: config.preset,
+        tier: config.tier,
+        duration_bucket: bucketDuration(result.scanResult.durationSec),
+        backend: result.scanResult.backend,
+      });
+    } catch (err) {
+      if (
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err instanceof Error && err.name === 'AbortError') ||
+        controller.signal.aborted
+      ) {
+        setVideoScanProgress(null);
+        setVideoScanError(null);
+        setPhase('configuring');
+        return;
+      }
+      setVideoScanError(err instanceof Error ? err.message : String(err));
+      setPhase('error');
+    } finally {
+      if (videoScanAbortRef.current === controller) {
+        videoScanAbortRef.current = null;
+      }
+    }
+  }, [config.preset, config.tier, mediaFiles, mediaKind, refreshModelCacheSummary]);
+
+  const handleCancelVideoScan = useCallback(() => {
+    videoScanAbortRef.current?.abort();
+  }, []);
 
   const handleFilesSelected = useCallback(
     async (incoming: File[]) => {
@@ -175,7 +272,9 @@ export function App() {
       }
 
       setDropError(null);
-      setFoundationNoticeOpen(false);
+      setVideoScanProgress(null);
+      setVideoScanResult(null);
+      setVideoScanError(null);
 
       const loaded = await Promise.all(
         incoming.map((f) => extractMediaMetadata(f, validation.kind)),
@@ -236,7 +335,9 @@ export function App() {
         const remaining = prev.filter((f) => f.id !== id);
         if (remaining.length === 0) {
           setPhase('idle');
-          setFoundationNoticeOpen(false);
+          setVideoScanProgress(null);
+          setVideoScanResult(null);
+          setVideoScanError(null);
         }
         return remaining;
       });
@@ -244,12 +345,9 @@ export function App() {
     [],
   );
 
-  const estimatedSize = formatBytes(
-    estimateDownloadBytes(config.preset, config.tier),
-  );
-  const backendText = capabilities
-    ? t(`capabilitiesDialog.backendLabels.${capabilities.recommendedBackend}`)
-    : 'WASM';
+  const videoDecoderUnavailable =
+    mediaKind === 'video' && capabilities !== null && !capabilities.videoDecoder;
+  const activeBackend = capabilities?.recommendedBackend ?? 'wasm_st';
 
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-primary">
@@ -321,6 +419,41 @@ export function App() {
                 void refreshModelCacheSummary();
               }}
             />
+          ) : (phase === 'downloading_models' ||
+              phase === 'scanning' ||
+              phase === 'error') &&
+            mediaKind === 'video' &&
+            mediaFiles[0] ? (
+            <ScanProgress
+              videoFile={mediaFiles[0]}
+              preset={config.preset}
+              tier={config.tier}
+              backend={activeBackend}
+              progress={videoScanProgress}
+              errorMessage={phase === 'error' ? videoScanError : null}
+              onCancel={handleCancelVideoScan}
+              onRetry={() => {
+                void handleStartVideoScan();
+              }}
+              onBackToSettings={() => {
+                setVideoScanError(null);
+                setVideoScanProgress(null);
+                setPhase('configuring');
+              }}
+            />
+          ) : phase === 'reviewing' &&
+            mediaKind === 'video' &&
+            mediaFiles[0] &&
+            videoScanResult ? (
+            <VideoScanSummary
+              videoFile={mediaFiles[0]}
+              result={videoScanResult}
+              onRescan={() => {
+                void handleStartVideoScan();
+              }}
+              onBackToSettings={() => setPhase('configuring')}
+              onConvertAnother={handleResetHome}
+            />
           ) : (
             <section className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -344,15 +477,15 @@ export function App() {
 
                 <button
                   type="button"
+                  disabled={videoDecoderUnavailable}
                   onClick={() => {
                     if (mediaKind === 'image') {
-                      setFoundationNoticeOpen(false);
                       setPhase('reviewing');
                     } else {
-                      setFoundationNoticeOpen(true);
+                      void handleStartVideoScan();
                     }
                   }}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-contrast shadow-sm transition-colors hover:bg-accent-hover"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-contrast shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Play className="size-4 shrink-0" aria-hidden="true" />
                   <span>
@@ -372,31 +505,12 @@ export function App() {
                 </div>
               )}
 
-              {foundationNoticeOpen && (
+              {videoDecoderUnavailable && (
                 <div
-                  role="status"
-                  className="flex items-start gap-3 rounded-xl border border-status-ok/40 bg-status-ok-bg px-4 py-3.5 text-sm"
+                  role="alert"
+                  className="rounded-xl border border-status-warn/40 bg-status-warn-bg px-4 py-3 text-sm font-medium text-status-warn"
                 >
-                  <CheckCircle2
-                    className="mt-0.5 size-5 shrink-0 text-status-ok"
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <p className="font-semibold text-status-ok">
-                      {t('config.foundationTitle')}
-                    </p>
-                    <p className="mt-0.5 text-secondary">
-                      {t('config.foundationBody', {
-                        preset: t(`presets.${config.preset}.title`),
-                        tier:
-                          config.tier === 'high'
-                            ? t('config.tierHigh')
-                            : t('config.tierStandard'),
-                        size: estimatedSize,
-                        backend: backendText,
-                      })}
-                    </p>
-                  </div>
+                  {t('config.videoDecoderMissing')}
                 </div>
               )}
 

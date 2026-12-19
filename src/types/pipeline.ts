@@ -140,6 +140,16 @@ export interface ImageAnalysisResult {
   modelsLoaded: LoadedModelTelemetry[];
 }
 
+export interface VideoScanResult {
+  scanResult: ScanResult;
+  decodedFrames: number;
+  sampledFrames: number;
+  sampleFps: number;
+  scanMs: number;
+  modelLoadMs: number;
+  modelsLoaded: LoadedModelTelemetry[];
+}
+
 export interface LoadedMediaFile {
   id: string;
   file: File;

@@ -97,6 +97,7 @@ export function ImageBatchStudio({
   const compositorRef = useRef<BlurCompositor | null>(null);
   const bitmapCacheRef = useRef<Map<string, ImageBitmap>>(new Map());
   const scanAbortRef = useRef<AbortController | null>(null);
+  const cancelActiveScanRef = useRef<(() => void) | null>(null);
   const scanningIdsRef = useRef<Set<string>>(new Set());
   const autoConvertedKeyRef = useRef<string | null>(null);
 
@@ -184,14 +185,21 @@ export function ImageBatchStudio({
 
     const controller = new AbortController();
     scanAbortRef.current = controller;
-    let cancelled = false;
+    const scanningIds = scanningIdsRef.current;
+    let effectDisposed = false;
+    let userCancelled = false;
+    const cancelRun = () => {
+      userCancelled = true;
+      controller.abort();
+    };
+    cancelActiveScanRef.current = cancelRun;
     const reportedModels = new Set<string>();
 
     const runQueue = async () => {
       for (let i = 0; i < pendingFiles.length; i += 1) {
-        if (cancelled || controller.signal.aborted) break;
+        if (effectDisposed || userCancelled || controller.signal.aborted) break;
         const file = pendingFiles[i];
-        scanningIdsRef.current.add(file.id);
+        scanningIds.add(file.id);
         setScanningIndex({ current: i + 1, total: pendingFiles.length });
         updateEntries((prev) => ({
           ...prev,
@@ -205,11 +213,18 @@ export function ImageBatchStudio({
             tier: scannedTier,
             signal: controller.signal,
             onProgress: (ev) => {
-              if (!cancelled) setWorkerProgress(ev);
+              if (!effectDisposed && !userCancelled) setWorkerProgress(ev);
             },
           });
 
-          if (cancelled || controller.signal.aborted) break;
+          if (effectDisposed) return;
+          if (userCancelled || controller.signal.aborted) {
+            updateEntries((prev) => ({
+              ...prev,
+              [file.id]: { status: 'error', errorMessage: t('modelsDialog.statusCancelled') },
+            }));
+            break;
+          }
 
           let downloadedAny = false;
           for (const m of result.modelsLoaded) {
@@ -245,7 +260,8 @@ export function ImageBatchStudio({
             },
           }));
         } catch (err) {
-          if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) {
+          if (effectDisposed) return;
+          if (userCancelled || (err instanceof DOMException && err.name === 'AbortError')) {
             updateEntries((prev) => ({
               ...prev,
               [file.id]: { status: 'error', errorMessage: t('modelsDialog.statusCancelled') },
@@ -260,21 +276,38 @@ export function ImageBatchStudio({
             },
           }));
         } finally {
-          scanningIdsRef.current.delete(file.id);
+          if (!effectDisposed) {
+            scanningIds.delete(file.id);
+          }
         }
       }
 
-      if (!cancelled) {
+      if (!effectDisposed) {
         setScanningIndex(null);
         setWorkerProgress(null);
+        if (cancelActiveScanRef.current === cancelRun) {
+          cancelActiveScanRef.current = null;
+        }
       }
     };
 
     void runQueue();
 
     return () => {
-      cancelled = true;
+      effectDisposed = true;
       controller.abort();
+      if (cancelActiveScanRef.current === cancelRun) {
+        cancelActiveScanRef.current = null;
+      }
+      for (const file of pendingFiles) {
+        scanningIds.delete(file.id);
+        if (entriesRef.current[file.id]?.status === 'scanning') {
+          entriesRef.current = {
+            ...entriesRef.current,
+            [file.id]: { status: 'pending' },
+          };
+        }
+      }
     };
   }, [files, scannedPreset, scannedTier, scanRunId, updateEntries, t]);
 
@@ -586,7 +619,13 @@ export function ImageBatchStudio({
             </div>
             <button
               type="button"
-              onClick={() => scanAbortRef.current?.abort()}
+              onClick={() => {
+                if (cancelActiveScanRef.current) {
+                  cancelActiveScanRef.current();
+                } else {
+                  scanAbortRef.current?.abort();
+                }
+              }}
               className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-[11px] font-medium text-secondary hover:text-status-danger"
             >
               <X className="size-3" aria-hidden="true" />
@@ -596,7 +635,7 @@ export function ImageBatchStudio({
           <progress
             className="blurrify-progress"
             max={100}
-            value={workerProgress?.percent ?? 10}
+            value={workerProgress ? workerProgress.percent : undefined}
           />
           <p className="text-[11px] text-muted">{t('imageStudio.scanningHint')}</p>
         </div>

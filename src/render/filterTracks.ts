@@ -2,6 +2,7 @@ import {
   NUDENET_ALWAYS_BLUR_CLASSES,
   NUDENET_CONFIGURABLE_CLASSES,
 } from '../ml/detectors/nudenet';
+import { isTrackActiveAtTimestamp } from '../ml/voting';
 import type {
   BlurRenderConfig,
   CompactMask,
@@ -80,6 +81,19 @@ export function resolveBlurRegionsForFrame(
 
   for (const track of scanResult.tracks) {
     if (track.keyframes.length === 0) continue;
+
+    if (
+      scanResult.durationSec > 0 &&
+      !isTrackActiveAtTimestamp(
+        track,
+        timestampSec,
+        renderConfig.temporalPaddingSec,
+        scanResult.sceneCutTimestampsSec,
+        scanResult.durationSec,
+      )
+    ) {
+      continue;
+    }
 
     // Nearest keyframe lookup (Phase 4 adds linear interpolation across video keyframes)
     let kf = track.keyframes[0];

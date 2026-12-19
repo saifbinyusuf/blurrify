@@ -16,18 +16,47 @@ function getSourceDimensions(source: FrameSource): { width: number; height: numb
   return { width: source.width, height: source.height };
 }
 
+const canvas2dCache = new Map<
+  string,
+  { canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D }
+>();
+const MAX_CACHED_CANVASES = 8;
+
 function createCanvas2D(width: number, height: number): {
   canvas: OffscreenCanvas;
   ctx: OffscreenCanvasRenderingContext2D;
 } {
-  const canvas = new OffscreenCanvas(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)));
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+  const key = `${w}x${h}`;
+  const cached = canvas2dCache.get(key);
+  if (cached) {
+    // Refresh insertion order for simple LRU eviction
+    canvas2dCache.delete(key);
+    canvas2dCache.set(key, cached);
+    cached.ctx.clearRect(0, 0, w, h);
+    cached.ctx.imageSmoothingEnabled = true;
+    cached.ctx.imageSmoothingQuality = 'high';
+    return cached;
+  }
+
+  const canvas = new OffscreenCanvas(w, h);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
     throw new Error('Failed to acquire 2D OffscreenCanvas context for ML preprocessing');
   }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  return { canvas, ctx };
+
+  const entry = { canvas, ctx };
+  if (canvas2dCache.size >= MAX_CACHED_CANVASES) {
+    const oldestKey = canvas2dCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      canvas2dCache.delete(oldestKey);
+    }
+  }
+  canvas2dCache.set(key, entry);
+  return entry;
 }
 
 function bilinearSampleRegion(
