@@ -438,6 +438,8 @@ async function handleScanPass1(
     let lastRealMlTimestampSec = -Infinity;
     let lastFrameTimestampSec = 0;
     const scanStartMs = performance.now();
+    const maxScanPercent = req.preset === 'women' || req.preset === 'men' ? 94 : 99;
+    let maxReportedPercent = 0;
     let lastProgressAt = 0;
 
     const reportProgress = (force = false) => {
@@ -451,6 +453,12 @@ async function handleScanPass1(
           ? lastCompletedTimestampSec
           : lastFrameTimestampSec * 0.05;
       const ratio = Math.max(0, Math.min(0.99, progressSec / effectiveDuration));
+      const computedPercent = Math.min(
+        maxScanPercent,
+        Math.round(ratio * maxScanPercent),
+      );
+      const percent = Math.max(maxReportedPercent, computedPercent);
+      maxReportedPercent = percent;
       const elapsedSec = Math.max(0.05, (now - scanStartMs) / 1000);
       const fps = decodedFrames / elapsedSec;
       const etaSec =
@@ -458,7 +466,7 @@ async function handleScanPass1(
 
       emitProgress(req.id, {
         phase: 'scanning',
-        percent: Math.round(ratio * 100),
+        percent,
         processedFrames: decodedFrames,
         totalFrames: rawDuration > 0 ? estimatedTotalFrames : undefined,
         fps: Number.isFinite(fps) ? Math.round(fps * 10) / 10 : undefined,

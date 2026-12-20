@@ -164,6 +164,7 @@ export interface ModelDownloadProgress {
   loadedBytes: number;
   totalBytes: number;
   percent: number;
+  fromCache?: boolean;
 }
 
 export interface LoadedModelTelemetry {

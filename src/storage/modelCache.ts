@@ -39,6 +39,10 @@ function hasCacheApi(): boolean {
   return typeof globalThis.caches !== 'undefined' && typeof globalThis.caches.open === 'function';
 }
 
+export function isModelCacheAvailable(): boolean {
+  return hasCacheApi();
+}
+
 function buildFallbackManifest(): ModelManifest {
   const models: Record<string, ModelManifestEntry> = {};
   for (const entry of MODEL_LIST) {
@@ -268,6 +272,7 @@ export async function loadModelBytes(
           loadedBytes: totalBytes,
           totalBytes,
           percent: 100,
+          fromCache: true,
         });
         return {
           bytes: buffer,
@@ -285,6 +290,7 @@ export async function loadModelBytes(
           loadedBytes: buffer.byteLength,
           totalBytes: buffer.byteLength,
           percent: 100,
+          fromCache: true,
         });
         return {
           bytes: buffer,
@@ -302,6 +308,7 @@ export async function loadModelBytes(
     loadedBytes: 0,
     totalBytes: entry.bytes,
     percent: 0,
+    fromCache: false,
   });
 
   const response = await fetch(entry.url, {
@@ -343,6 +350,7 @@ export async function loadModelBytes(
               loadedBytes,
               totalBytes: Math.max(totalBytes, loadedBytes),
               percent,
+              fromCache: false,
             });
           }
         }
@@ -391,6 +399,7 @@ export async function loadModelBytes(
     loadedBytes: finalBytes,
     totalBytes: finalBytes,
     percent: 100,
+    fromCache: false,
   });
 
   const outBuffer =
@@ -406,6 +415,231 @@ export async function loadModelBytes(
     fromCache: false,
     sha256: actualSha,
     totalBytes: finalBytes,
+  };
+}
+
+/**
+ * Inspects Cache API upfront to determine which required models actually need
+ * to be downloaded so a single aggregated progress pass can be displayed.
+ */
+export interface PlannedModelDownload {
+  modelId: ModelId;
+  bytes: number;
+}
+
+export interface ModelDownloadPlan {
+  manifest: ModelManifest;
+  modelsToDownload: PlannedModelDownload[];
+  cachedModelIds: ModelId[];
+  totalDownloadBytes: number;
+}
+
+export async function planModelDownloads(
+  modelIds: readonly ModelId[],
+  options?: {
+    manifest?: ModelManifest;
+    skipModelIds?: ReadonlySet<ModelId>;
+    signal?: AbortSignal;
+  },
+): Promise<ModelDownloadPlan> {
+  const uniqueIds = Array.from(new Set(modelIds));
+  const manifest = options?.manifest ?? (await fetchModelManifest({ signal: options?.signal }));
+  const cache = hasCacheApi() ? await globalThis.caches.open(MODEL_CACHE_NAME) : null;
+
+  const modelsToDownload: PlannedModelDownload[] = [];
+  const cachedModelIds: ModelId[] = [];
+  let totalDownloadBytes = 0;
+
+  for (const modelId of uniqueIds) {
+    if (options?.signal?.aborted) {
+      throw new DOMException('Model download cancelled', 'AbortError');
+    }
+    if (options?.skipModelIds?.has(modelId)) {
+      cachedModelIds.push(modelId);
+      continue;
+    }
+
+    const entry = resolveEntryFromManifest(modelId, manifest);
+    let isCached = false;
+
+    if (cache) {
+      const cachedResponse = await cache.match(entry.url);
+      if (cachedResponse) {
+        const storedSha = cachedResponse.headers.get(HEADER_SHA256)?.toLowerCase() ?? null;
+        if (storedSha === entry.sha256.toLowerCase()) {
+          isCached = true;
+        }
+      }
+    }
+
+    if (isCached) {
+      cachedModelIds.push(modelId);
+    } else {
+      modelsToDownload.push({ modelId, bytes: entry.bytes });
+      totalDownloadBytes += entry.bytes;
+    }
+  }
+
+  return {
+    manifest,
+    modelsToDownload,
+    cachedModelIds,
+    totalDownloadBytes,
+  };
+}
+
+export interface AggregateDownloadProgress {
+  loadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  completedModels: number;
+  totalModels: number;
+  done: boolean;
+}
+
+interface TrackedModelState {
+  loadedBytes: number;
+  totalBytes: number;
+  done: boolean;
+}
+
+/**
+ * Aggregates concurrent per-model download progress events into a single
+ * smooth, byte-weighted, strictly monotonic 0..100 progress stream.
+ */
+export class AggregateModelDownloadTracker {
+  private readonly models = new Map<string, TrackedModelState>();
+  private readonly onAggregate: (progress: AggregateDownloadProgress) => void;
+  private readonly throttleMs: number;
+  private readonly now: () => number;
+
+  private hasEmitted = false;
+  private hasEmittedDone = false;
+  private maxEmittedPercent = 0;
+  private lastEmittedLoadedBytes = 0;
+  private lastEmitTimeMs = 0;
+
+  constructor(
+    plannedModels: ReadonlyArray<{ modelId: string; bytes: number }>,
+    onAggregate: (progress: AggregateDownloadProgress) => void,
+    options?: {
+      throttleMs?: number;
+      now?: () => number;
+    },
+  ) {
+    this.onAggregate = onAggregate;
+    this.throttleMs = options?.throttleMs ?? 80;
+    this.now = options?.now ?? (() => Date.now());
+
+    for (const item of plannedModels) {
+      this.models.set(item.modelId, {
+        loadedBytes: 0,
+        totalBytes: Math.max(1, item.bytes),
+        done: false,
+      });
+    }
+  }
+
+  emitInitial(): void {
+    if (this.models.size === 0) return;
+    let totalBytes = 0;
+    for (const state of this.models.values()) {
+      totalBytes += state.totalBytes;
+    }
+    this.hasEmitted = true;
+    this.lastEmitTimeMs = this.now();
+    this.onAggregate({
+      loadedBytes: 0,
+      totalBytes,
+      percent: 0,
+      completedModels: 0,
+      totalModels: this.models.size,
+      done: false,
+    });
+  }
+
+  handleModelProgress = (p: ModelDownloadProgress): void => {
+    if (p.fromCache) {
+      const existing = this.models.get(p.modelId);
+      if (!existing || existing.done) return;
+      existing.done = true;
+      existing.loadedBytes = existing.totalBytes;
+    } else {
+      let state = this.models.get(p.modelId);
+      if (!state) {
+        state = {
+          loadedBytes: 0,
+          totalBytes: Math.max(
+            1,
+            Number.isFinite(p.totalBytes) && p.totalBytes > 0 ? p.totalBytes : 1,
+          ),
+          done: false,
+        };
+        this.models.set(p.modelId, state);
+      }
+      if (state.done) return;
+
+      if (Number.isFinite(p.totalBytes) && p.totalBytes > 0) {
+        state.totalBytes = Math.max(p.totalBytes, p.loadedBytes, 1);
+      }
+      if (Number.isFinite(p.loadedBytes) && p.loadedBytes >= 0) {
+        state.loadedBytes = Math.min(
+          state.totalBytes,
+          Math.max(state.loadedBytes, p.loadedBytes),
+        );
+      }
+      if (p.percent >= 100) {
+        state.done = true;
+        state.loadedBytes = state.totalBytes;
+      }
+    }
+
+    let loadedBytes = 0;
+    let totalBytes = 0;
+    let completedModels = 0;
+    for (const state of this.models.values()) {
+      loadedBytes += state.loadedBytes;
+      totalBytes += state.totalBytes;
+      if (state.done) completedModels += 1;
+    }
+
+    const totalModels = this.models.size;
+    const allDone = totalModels > 0 && completedModels === totalModels;
+    if (!allDone) {
+      this.hasEmittedDone = false;
+    }
+
+    const rawPercent = allDone
+      ? 100
+      : totalBytes <= 0 || loadedBytes <= 0
+        ? 0
+        : Math.min(99.4, Math.max(0.1, Math.floor((loadedBytes / totalBytes) * 1000) / 10));
+
+    const percent = allDone ? 100 : Math.max(this.maxEmittedPercent, rawPercent);
+    const nowMs = this.now();
+    const shouldEmit =
+      !this.hasEmitted ||
+      (allDone && !this.hasEmittedDone) ||
+      (this.maxEmittedPercent === 0 && percent > 0) ||
+      ((percent > this.maxEmittedPercent || loadedBytes > this.lastEmittedLoadedBytes) &&
+        nowMs - this.lastEmitTimeMs >= this.throttleMs);
+
+    if (!shouldEmit) return;
+
+    this.hasEmitted = true;
+    this.hasEmittedDone = allDone;
+    this.maxEmittedPercent = percent;
+    this.lastEmittedLoadedBytes = loadedBytes;
+    this.lastEmitTimeMs = nowMs;
+
+    this.onAggregate({
+      loadedBytes,
+      totalBytes,
+      percent,
+      completedModels,
+      totalModels,
+      done: allDone,
+    });
   };
 }
 

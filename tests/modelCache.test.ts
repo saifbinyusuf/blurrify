@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  AggregateModelDownloadTracker,
   ORT_RUNTIME_CACHE_NAME,
   clearModelCache,
   computeSha256Hex,
@@ -7,7 +8,9 @@ import {
   fetchModelManifest,
   getCacheStatus,
   loadModelBytes,
+  planModelDownloads,
   warmOrtRuntimeCache,
+  type AggregateDownloadProgress,
 } from '../src/storage/modelCache';
 import type { ModelManifest } from '../src/types/pipeline';
 
@@ -248,5 +251,174 @@ describe('modelCache', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('sets fromCache accurately on loadModelBytes progress callbacks', async () => {
+    const url = 'https://example.test/yunet-progress.onnx';
+    const manifest: ModelManifest = {
+      version: '1.0.0',
+      models: {
+        'yunet-2023mar': {
+          url,
+          bytes: payload.byteLength,
+          sha256: expectedSha,
+          license: 'MIT',
+        },
+      },
+    };
+
+    globalThis.fetch = vi.fn(async () => {
+      return new Response(payload, {
+        status: 200,
+        headers: { 'Content-Length': String(payload.byteLength) },
+      });
+    }) as unknown as typeof fetch;
+
+    const netFlags: Array<boolean | undefined> = [];
+    await loadModelBytes('yunet-2023mar', {
+      manifest,
+      onProgress: (p) => netFlags.push(p.fromCache),
+    });
+    expect(netFlags.length).toBeGreaterThan(0);
+    expect(netFlags.every((flag) => flag === false)).toBe(true);
+
+    const cacheFlags: Array<boolean | undefined> = [];
+    await loadModelBytes('yunet-2023mar', {
+      manifest,
+      onProgress: (p) => cacheFlags.push(p.fromCache),
+    });
+    expect(cacheFlags).toEqual([true]);
+  });
+
+  it('plans uncached model downloads, skips cached and warm IDs, and deduplicates', async () => {
+    const manifest: ModelManifest = {
+      version: '1.0.0',
+      models: {
+        'yunet-2023mar': {
+          url: 'https://example.test/yunet.onnx',
+          bytes: payload.byteLength,
+          sha256: expectedSha,
+          license: 'MIT',
+        },
+        'scrfd-2.5g': {
+          url: 'https://example.test/scrfd.onnx',
+          bytes: 200,
+          sha256: 'a'.repeat(64),
+          license: 'Research-NC',
+        },
+        'fairface-q4': {
+          url: 'https://example.test/fairface.onnx',
+          bytes: 300,
+          sha256: 'b'.repeat(64),
+          license: 'Apache-2.0',
+        },
+      },
+    };
+
+    globalThis.fetch = vi.fn(async () => {
+      return new Response(payload, { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await loadModelBytes('yunet-2023mar', { manifest });
+
+    const plan = await planModelDownloads(
+      ['yunet-2023mar', 'scrfd-2.5g', 'fairface-q4', 'scrfd-2.5g'],
+      {
+        manifest,
+        skipModelIds: new Set(['fairface-q4']),
+      },
+    );
+
+    expect(plan.cachedModelIds).toEqual(['yunet-2023mar', 'fairface-q4']);
+    expect(plan.modelsToDownload).toEqual([{ modelId: 'scrfd-2.5g', bytes: 200 }]);
+    expect(plan.totalDownloadBytes).toBe(200);
+  });
+
+  it('aggregates concurrent model downloads monotonically and ignores unrequested cache hits', () => {
+    let now = 0;
+    const events: AggregateDownloadProgress[] = [];
+    const tracker = new AggregateModelDownloadTracker(
+      [
+        { modelId: 'm1', bytes: 100 },
+        { modelId: 'm2', bytes: 100 },
+        { modelId: 'm3', bytes: 100 },
+        { modelId: 'm4', bytes: 100 },
+      ],
+      (ev) => events.push(ev),
+      { throttleMs: 80, now: () => now },
+    );
+
+    tracker.emitInitial();
+    expect(events[0]).toMatchObject({ percent: 0, loadedBytes: 0, totalBytes: 400, done: false });
+
+    // Interleaved concurrent chunks from 4 models (simulating parallel fetches)
+    now = 10;
+    tracker.handleModelProgress({ modelId: 'm1', loadedBytes: 25, totalBytes: 100, percent: 25, fromCache: false });
+    now = 20; // throttled
+    tracker.handleModelProgress({ modelId: 'm2', loadedBytes: 50, totalBytes: 100, percent: 50, fromCache: false });
+    now = 100;
+    tracker.handleModelProgress({ modelId: 'm3', loadedBytes: 10, totalBytes: 100, percent: 10, fromCache: false });
+    now = 200;
+    tracker.handleModelProgress({ modelId: 'm1', loadedBytes: 100, totalBytes: 100, percent: 100, fromCache: false });
+    tracker.handleModelProgress({ modelId: 'm2', loadedBytes: 100, totalBytes: 100, percent: 100, fromCache: false });
+    tracker.handleModelProgress({ modelId: 'm3', loadedBytes: 100, totalBytes: 100, percent: 100, fromCache: false });
+    now = 300;
+    tracker.handleModelProgress({ modelId: 'm4', loadedBytes: 99, totalBytes: 100, percent: 99, fromCache: false });
+
+    // Must never reach 100% until all 4 models complete
+    expect(events[events.length - 1].percent).toBeLessThanOrEqual(99.4);
+    expect(events[events.length - 1].done).toBe(false);
+
+    // Final model finishes (immediate, not throttled)
+    now = 310;
+    tracker.handleModelProgress({ modelId: 'm4', loadedBytes: 100, totalBytes: 100, percent: 100, fromCache: false });
+    expect(events[events.length - 1]).toMatchObject({
+      percent: 100,
+      completedModels: 4,
+      totalModels: 4,
+      done: true,
+    });
+
+    // Strictly non-decreasing across the entire pass
+    for (let i = 1; i < events.length; i += 1) {
+      expect(events[i].percent).toBeGreaterThanOrEqual(events[i - 1].percent);
+    }
+
+    // Empty plan ignores cache hits completely
+    const emptyEvents: AggregateDownloadProgress[] = [];
+    const emptyTracker = new AggregateModelDownloadTracker([], (ev) => emptyEvents.push(ev));
+    emptyTracker.emitInitial();
+    emptyTracker.handleModelProgress({ modelId: 'm1', loadedBytes: 100, totalBytes: 100, percent: 100, fromCache: true });
+    expect(emptyEvents).toEqual([]);
+  });
+
+  it('handles dynamically added fallback downloads monotonically', () => {
+    let now = 0;
+    const events: AggregateDownloadProgress[] = [];
+    const tracker = new AggregateModelDownloadTracker(
+      [{ modelId: 'gpu-model', bytes: 100 }],
+      (ev) => events.push(ev),
+      { throttleMs: 0, now: () => now },
+    );
+
+    tracker.emitInitial();
+    now = 50;
+    tracker.handleModelProgress({ modelId: 'gpu-model', loadedBytes: 100, totalBytes: 100, percent: 100, fromCache: false });
+    expect(events[events.length - 1].percent).toBe(100);
+
+    // Runtime fallback starts downloading a new model; percent must not jump backward
+    now = 100;
+    tracker.handleModelProgress({ modelId: 'wasm-fallback', loadedBytes: 20, totalBytes: 100, percent: 20, fromCache: false });
+    expect(events[events.length - 1].percent).toBe(100);
+    expect(events[events.length - 1].done).toBe(false);
+
+    now = 150;
+    tracker.handleModelProgress({ modelId: 'wasm-fallback', loadedBytes: 100, totalBytes: 100, percent: 100, fromCache: false });
+    expect(events[events.length - 1]).toMatchObject({
+      percent: 100,
+      completedModels: 2,
+      totalModels: 2,
+      done: true,
+    });
   });
 });

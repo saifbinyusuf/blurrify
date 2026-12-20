@@ -1,10 +1,15 @@
 import type { ModelId } from '../config/models';
-import { predownloadModels } from '../storage/modelCache';
+import {
+  AggregateModelDownloadTracker,
+  isModelCacheAvailable,
+  loadModelBytes,
+  planModelDownloads,
+  predownloadModels,
+} from '../storage/modelCache';
 import type {
   ExecutionBackend,
   ImageAnalysisResult,
   LoadedModelTelemetry,
-  ModelDownloadProgress,
   PresetMode,
   QualityTier,
   ScanResult,
@@ -55,7 +60,7 @@ import {
   cropPersonUpperBodyRgba,
   type RgbaImage,
 } from '../ml/preprocess';
-import { OrtRuntimeManager } from '../ml/runtime';
+import { OrtRuntimeManager, type RuntimeProbeResult } from '../ml/runtime';
 import { ByteTrackLite, type TrackerDetectionInput } from '../ml/tracker';
 import {
   applyTemporalPaddingToTracks,
@@ -266,13 +271,125 @@ function emitProgress(id: string, event: WorkerProgressEvent): void {
   workerScope.postMessage({ type: 'progress', id, event });
 }
 
-function makeDownloadReporter(id: string) {
-  return (p: ModelDownloadProgress) => {
-    emitProgress(id, {
-      phase: 'downloading',
-      percent: p.percent,
-      detail: 'Downloading tools (one-time setup)…',
+interface PreparedModelsHandle {
+  deferredPreloaded: boolean;
+  loadModelTracked: (
+    modelId: ModelId,
+    loadOpts?: { reportDownload?: boolean },
+  ) => Promise<void>;
+  getModelLoadMs: () => number;
+}
+
+async function prepareModelsForRun(params: {
+  reqId: string;
+  phase1aIds: readonly ModelId[];
+  deferredModelIds: readonly ModelId[];
+  probe: RuntimeProbeResult;
+  signal: AbortSignal;
+  modelsLoaded: LoadedModelTelemetry[];
+}): Promise<PreparedModelsHandle> {
+  const { reqId, phase1aIds, deferredModelIds, probe, signal, modelsLoaded } = params;
+  let modelLoadMs = 0;
+
+  if (!probe.canKeepSessionsWarm) {
+    await runtime.releaseUnusedSessions(new Set(phase1aIds));
+  }
+
+  const canCacheDeferred = probe.canKeepSessionsWarm || isModelCacheAvailable();
+  const upfrontIds: ModelId[] = canCacheDeferred
+    ? [...phase1aIds, ...deferredModelIds]
+    : [...phase1aIds];
+
+  const plan = await planModelDownloads(upfrontIds, {
+    skipModelIds: runtime.getWarmModelIds(),
+    signal,
+  });
+
+  const downloadedThisRun = new Set<ModelId>(
+    plan.modelsToDownload.map((m) => m.modelId),
+  );
+
+  const tracker = new AggregateModelDownloadTracker(
+    plan.modelsToDownload,
+    (agg) => {
+      const detail = agg.done ? 'Initializing tools…' : 'Downloading tools…';
+      emitProgress(reqId, {
+        phase: 'downloading',
+        percent: agg.percent,
+        detail,
+      });
+    },
+  );
+
+  const loadModelTracked = async (
+    modelId: ModelId,
+    loadOpts?: { reportDownload?: boolean },
+  ): Promise<void> => {
+    const t0 = performance.now();
+    const ctx = await runtime.getSession(modelId, {
+      manifest: plan.manifest,
+      onProgress:
+        loadOpts?.reportDownload === false ? undefined : tracker.handleModelProgress,
+      signal,
     });
+    modelLoadMs += performance.now() - t0;
+    modelsLoaded.push({
+      modelId: ctx.resolvedModelId,
+      cached: ctx.fromCache && !downloadedThisRun.has(ctx.resolvedModelId),
+      backend: ctx.backend,
+    });
+  };
+
+  if (plan.modelsToDownload.length > 0) {
+    tracker.emitInitial();
+  }
+
+  if (probe.canKeepSessionsWarm) {
+    const prefetchPromise = runtime.prefetchModelBytes(upfrontIds, {
+      manifest: plan.manifest,
+      onProgress: tracker.handleModelProgress,
+      signal,
+    });
+    const loadPhase1a = (async () => {
+      for (const id of phase1aIds) {
+        await loadModelTracked(id);
+      }
+    })();
+    await Promise.all([loadPhase1a, prefetchPromise]);
+  } else {
+    // Low-RAM/mobile: stream deferred models straight to Cache API and drop their buffers
+    // before holding Phase 1A model bytes/sessions in memory.
+    if (canCacheDeferred) {
+      for (const id of deferredModelIds) {
+        if (!downloadedThisRun.has(id)) continue;
+        if (signal.aborted) {
+          throw new DOMException('Cancelled', 'AbortError');
+        }
+        await loadModelBytes(id, {
+          manifest: plan.manifest,
+          onProgress: tracker.handleModelProgress,
+          signal,
+        });
+      }
+    }
+
+    const prefetchPromise = runtime.prefetchModelBytes(phase1aIds, {
+      manifest: plan.manifest,
+      onProgress: tracker.handleModelProgress,
+      signal,
+    });
+    const loadPhase1a = (async () => {
+      for (const id of phase1aIds) {
+        await loadModelTracked(id);
+      }
+    })();
+    await Promise.all([loadPhase1a, prefetchPromise]);
+  }
+
+  return {
+    deferredPreloaded: canCacheDeferred,
+    loadModelTracked,
+    getModelLoadMs: () => modelLoadMs,
   };
 }
 
@@ -447,10 +564,8 @@ async function handleAnalyzeImage(
   const controller = new AbortController();
   abortControllers.set(req.id, controller);
 
-  const onDownloadProgress = makeDownloadReporter(req.id);
   const modelsLoaded: LoadedModelTelemetry[] = [];
   const totalStart = performance.now();
-  let modelLoadMs = 0;
 
   try {
     if (earlyCancelledIds.delete(req.id)) {
@@ -458,20 +573,6 @@ async function handleAnalyzeImage(
     }
 
     const probe = await runtime.init();
-
-    const loadModelTracked = async (modelId: ModelId) => {
-      const t0 = performance.now();
-      const ctx = await runtime.getSession(modelId, {
-        onProgress: onDownloadProgress,
-        signal: controller.signal,
-      });
-      modelLoadMs += performance.now() - t0;
-      modelsLoaded.push({
-        modelId: ctx.resolvedModelId,
-        cached: ctx.fromCache,
-        backend: ctx.backend,
-      });
-    };
 
     const segModelId = await runtime.resolveModelId(
       req.tier === 'high' ? 'person-seg-high' : 'person-seg-lite',
@@ -483,40 +584,27 @@ async function handleAnalyzeImage(
     );
     const clipModelId: ModelId = req.tier === 'high' ? 'mobileclip2-s2' : 'mobileclip2-s0';
 
+    let phase1aIds: ModelId[];
+    let deferredModelIds: ModelId[] = [];
     if (req.preset === 'all_faces') {
-      const faceId: ModelId = req.tier === 'high' ? 'scrfd-10g' : 'yunet-2023mar';
-      if (!probe.canKeepSessionsWarm) {
-        await runtime.releaseUnusedSessions(new Set([faceId]));
-      }
-      await loadModelTracked(faceId);
+      phase1aIds = [req.tier === 'high' ? 'scrfd-10g' : 'yunet-2023mar'];
     } else if (req.preset === 'nsfw_awrah') {
       const nudeId: ModelId = req.tier === 'high' ? 'nudenet-640m' : 'nudenet-320n';
       const segformerId = await runtime.resolveModelId('segformer-clothes-q8');
-      if (!probe.canKeepSessionsWarm) {
-        await runtime.releaseUnusedSessions(new Set([nudeId, segformerId]));
-      }
-      runtime.prefetchModelBytes([nudeId, segformerId], {
-        onProgress: onDownloadProgress,
-        signal: controller.signal,
-      });
-      await loadModelTracked(nudeId);
-      await loadModelTracked(segformerId);
+      phase1aIds = [nudeId, segformerId];
     } else {
-      const phase1aIds: ModelId[] = [segModelId, scrfdModelId, fairfaceModelId];
-      if (!probe.canKeepSessionsWarm) {
-        await runtime.releaseUnusedSessions(new Set(phase1aIds));
-      }
-      runtime.prefetchModelBytes(
-        probe.canKeepSessionsWarm ? [...phase1aIds, clipModelId] : phase1aIds,
-        {
-          onProgress: onDownloadProgress,
-          signal: controller.signal,
-        },
-      );
-      for (const id of phase1aIds) {
-        await loadModelTracked(id);
-      }
+      phase1aIds = [segModelId, scrfdModelId, fairfaceModelId];
+      deferredModelIds = [clipModelId];
     }
+
+    const prepared = await prepareModelsForRun({
+      reqId: req.id,
+      phase1aIds,
+      deferredModelIds,
+      probe,
+      signal: controller.signal,
+      modelsLoaded,
+    });
 
     if (controller.signal.aborted) {
       throw new DOMException('Analysis cancelled', 'AbortError');
@@ -615,7 +703,9 @@ async function handleAnalyzeImage(
           percent: 72,
           detail: 'Refining detections…',
         });
-        await loadModelTracked(clipModelId);
+        await prepared.loadModelTracked(clipModelId, {
+          reportDownload: !prepared.deferredPreloaded,
+        });
 
         const rankedIndices = segResult.persons
           .map((p, idx) => ({
@@ -664,7 +754,7 @@ async function handleAnalyzeImage(
     const inferenceMs = Math.max(0, Math.round(performance.now() - inferStart));
     const roundedModelLoadMs = Math.max(
       0,
-      Math.round(Math.min(modelLoadMs, performance.now() - totalStart)),
+      Math.round(Math.min(prepared.getModelLoadMs(), performance.now() - totalStart)),
     );
 
     const scanResult: ScanResult = {
@@ -703,6 +793,10 @@ async function handleAnalyzeImage(
       aborted: isAbortError(err),
     });
   } finally {
+    if (!controller.signal.aborted) {
+      controller.abort();
+    }
+    runtime.clearPrefetchedBytes();
     abortControllers.delete(req.id);
     earlyCancelledIds.delete(req.id);
     try {
@@ -758,10 +852,8 @@ async function handleVideoScan(
   abortControllers.set(req.id, controller);
 
   const port = req.port;
-  const onDownloadProgress = makeDownloadReporter(req.id);
   const modelsLoaded: LoadedModelTelemetry[] = [];
   const totalStart = performance.now();
-  let modelLoadMs = 0;
 
   const incomingQueue: VideoToMlMessage[] = [];
   let queueWake: (() => void) | null = null;
@@ -844,20 +936,6 @@ async function handleVideoScan(
       (req.strictness ?? 'balanced') === 'balanced'
     );
 
-    const loadModelTracked = async (modelId: ModelId) => {
-      const t0 = performance.now();
-      const ctx = await runtime.getSession(modelId, {
-        onProgress: onDownloadProgress,
-        signal: controller.signal,
-      });
-      modelLoadMs += performance.now() - t0;
-      modelsLoaded.push({
-        modelId: ctx.resolvedModelId,
-        cached: ctx.fromCache,
-        backend: ctx.backend,
-      });
-    };
-
     const segModelId = await runtime.resolveModelId(
       req.tier === 'high' ? 'person-seg-high' : 'person-seg-lite',
     );
@@ -868,44 +946,29 @@ async function handleVideoScan(
     );
     const clipModelId: ModelId = req.tier === 'high' ? 'mobileclip2-s2' : 'mobileclip2-s0';
 
+    let phase1aIds: ModelId[];
+    let deferredModelIds: ModelId[] = [];
     if (req.preset === 'all_faces') {
-      const faceId: ModelId = req.tier === 'high' ? 'scrfd-10g' : 'yunet-2023mar';
-      if (!probe.canKeepSessionsWarm) {
-        await runtime.releaseUnusedSessions(new Set([faceId]));
-      }
-      await loadModelTracked(faceId);
+      phase1aIds = [req.tier === 'high' ? 'scrfd-10g' : 'yunet-2023mar'];
     } else if (req.preset === 'nsfw_awrah') {
       const nudeId: ModelId = req.tier === 'high' ? 'nudenet-640m' : 'nudenet-320n';
-      const required: ModelId[] = [nudeId];
+      phase1aIds = [nudeId];
       if (runSegFormer) {
-        required.push(await runtime.resolveModelId('segformer-clothes-q8'));
-      }
-      if (!probe.canKeepSessionsWarm) {
-        await runtime.releaseUnusedSessions(new Set(required));
-      }
-      runtime.prefetchModelBytes(required, {
-        onProgress: onDownloadProgress,
-        signal: controller.signal,
-      });
-      for (const id of required) {
-        await loadModelTracked(id);
+        phase1aIds.push(await runtime.resolveModelId('segformer-clothes-q8'));
       }
     } else {
-      const phase1aIds: ModelId[] = [segModelId, scrfdModelId, fairfaceModelId];
-      if (!probe.canKeepSessionsWarm) {
-        await runtime.releaseUnusedSessions(new Set(phase1aIds));
-      }
-      runtime.prefetchModelBytes(
-        probe.canKeepSessionsWarm ? [...phase1aIds, clipModelId] : phase1aIds,
-        {
-          onProgress: onDownloadProgress,
-          signal: controller.signal,
-        },
-      );
-      for (const id of phase1aIds) {
-        await loadModelTracked(id);
-      }
+      phase1aIds = [segModelId, scrfdModelId, fairfaceModelId];
+      deferredModelIds = [clipModelId];
     }
+
+    const prepared = await prepareModelsForRun({
+      reqId: req.id,
+      phase1aIds,
+      deferredModelIds,
+      probe,
+      signal: controller.signal,
+      modelsLoaded,
+    });
 
     if (controller.signal.aborted) {
       throw new DOMException('Video scan cancelled', 'AbortError');
@@ -1360,7 +1423,9 @@ async function handleVideoScan(
         percent: 96,
         detail: 'Refining detections…',
       });
-      await loadModelTracked(clipModelId);
+      await prepared.loadModelTracked(clipModelId, {
+        reportDownload: !prepared.deferredPreloaded,
+      });
 
       try {
         const flatMeta: Array<{ trackId: string; sample: TrackCropSample }> = [];
@@ -1488,7 +1553,7 @@ async function handleVideoScan(
     const scanMs = Math.max(0, Math.round(performance.now() - scanStart));
     const roundedModelLoadMs = Math.max(
       0,
-      Math.round(Math.min(modelLoadMs, performance.now() - totalStart)),
+      Math.round(Math.min(prepared.getModelLoadMs(), performance.now() - totalStart)),
     );
 
     const scanResult: ScanResult = {
@@ -1535,6 +1600,10 @@ async function handleVideoScan(
       aborted,
     });
   } finally {
+    if (!controller.signal.aborted) {
+      controller.abort();
+    }
+    runtime.clearPrefetchedBytes();
     cropReservoir.clear();
     controller.signal.removeEventListener('abort', onAbort);
     drainQueueAndCloseBitmaps();

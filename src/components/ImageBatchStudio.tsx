@@ -210,6 +210,7 @@ export function ImageBatchStudio({
         if (effectDisposed || userCancelled || controller.signal.aborted) break;
         const file = pendingFiles[i];
         scanningIds.add(file.id);
+        setWorkerProgress(null);
         setScanningIndex({ current: i + 1, total: pendingFiles.length });
         updateEntries((prev) => ({
           ...prev,
@@ -717,9 +718,16 @@ export function ImageBatchStudio({
             </button>
           </div>
           <progress
+            key={workerProgress?.phase ?? 'preparing'}
             className="blurrify-progress"
             max={100}
-            value={workerProgress ? workerProgress.percent : undefined}
+            value={
+              workerProgress &&
+              Number.isFinite(workerProgress.percent) &&
+              workerProgress.percent > 0
+                ? Math.max(0, Math.min(100, workerProgress.percent))
+                : undefined
+            }
           />
           <p className="text-[11px] text-muted">{t('imageStudio.scanningHint')}</p>
         </div>

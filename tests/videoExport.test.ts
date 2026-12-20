@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { bucketRealtimeRatio } from '../src/analytics/telemetry';
+import type { WorkerProgressEvent } from '../src/types/pipeline';
 import {
   DISK_STREAMING_THRESHOLD_BYTES,
   buildExportFilename,
@@ -12,6 +13,7 @@ import {
   selectVideoEncoderConfig,
   shouldRecommendDiskStreaming,
 } from '../src/video/exportHelpers';
+import { createMonotonicProgressForwarder } from '../src/video/videoClient';
 
 describe('computeExportDimensions', () => {
   it('keeps even dimensions unchanged when no downscale cap is active', () => {
@@ -299,5 +301,34 @@ describe('bitrate, filename, streaming threshold, and telemetry helpers', () => 
     expect(bucketRealtimeRatio(10, 7_000)).toBe('1x-2x');
     expect(bucketRealtimeRatio(10, 3_000)).toBe('>2x');
     expect(bucketRealtimeRatio(0, 1000)).toBe('<0.5x');
+  });
+});
+
+describe('createMonotonicProgressForwarder', () => {
+  it('keeps progress monotonic within a phase, allows equal-percent updates, resets on downloading -> scanning, and drops late downloading events', () => {
+    const received: WorkerProgressEvent[] = [];
+    const forward = createMonotonicProgressForwarder((ev) => received.push(ev));
+
+    forward({ phase: 'downloading', percent: 10, detail: 'Downloading…' });
+    forward({ phase: 'downloading', percent: 5, detail: 'Stale lower percent' });
+    forward({ phase: 'downloading', percent: 10, detail: 'Updated detail' });
+    forward({ phase: 'downloading', percent: 100, detail: 'Initializing tools…' });
+
+    // Valid transition resets phase maximum cleanly
+    forward({ phase: 'scanning', percent: 0, detail: 'Scanning video…' });
+    // Late downloading event after scanning started must be ignored
+    forward({ phase: 'downloading', percent: 95, detail: 'Late download' });
+    forward({ phase: 'scanning', percent: 40, etaSec: 5, detail: 'Scanning video…' });
+    forward({ phase: 'scanning', percent: 35, detail: 'Backward dip' });
+    forward({ phase: 'scanning', percent: 40, etaSec: 4, detail: 'Scanning video…' });
+
+    expect(received).toEqual([
+      { phase: 'downloading', percent: 10, detail: 'Downloading…' },
+      { phase: 'downloading', percent: 10, detail: 'Updated detail' },
+      { phase: 'downloading', percent: 100, detail: 'Initializing tools…' },
+      { phase: 'scanning', percent: 0, detail: 'Scanning video…' },
+      { phase: 'scanning', percent: 40, etaSec: 5, detail: 'Scanning video…' },
+      { phase: 'scanning', percent: 40, etaSec: 4, detail: 'Scanning video…' },
+    ]);
   });
 });

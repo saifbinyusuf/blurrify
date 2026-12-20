@@ -20,6 +20,43 @@ interface PendingEntry {
   onProgress?: (event: WorkerProgressEvent) => void;
 }
 
+/**
+ * Guards against cross-worker progress races by dropping late `downloading`
+ * events after `scanning` starts, resetting on valid phase transitions, and
+ * preventing backward percentage jumps within the same phase.
+ */
+export function createMonotonicProgressForwarder(
+  onProgress?: (event: WorkerProgressEvent) => void,
+): (event: WorkerProgressEvent) => void {
+  let currentPhase: WorkerProgressEvent['phase'] | null = null;
+  let maxPercentInPhase = -1;
+
+  return (event: WorkerProgressEvent) => {
+    if (!onProgress) return;
+    if (currentPhase === 'scanning' && event.phase === 'downloading') {
+      return;
+    }
+
+    const clampedPercent = Number.isFinite(event.percent)
+      ? Math.max(0, Math.min(100, event.percent))
+      : 0;
+
+    if (currentPhase !== event.phase) {
+      currentPhase = event.phase;
+      maxPercentInPhase = clampedPercent;
+      onProgress({ ...event, percent: clampedPercent });
+      return;
+    }
+
+    if (clampedPercent < maxPercentInPhase) {
+      return;
+    }
+
+    maxPercentInPhase = clampedPercent;
+    onProgress({ ...event, percent: clampedPercent });
+  };
+}
+
 class VideoClient {
   private worker: Worker | null = null;
   private pending = new Map<string, PendingEntry>();
@@ -164,6 +201,7 @@ class VideoClient {
     };
     options.signal?.addEventListener('abort', onUserAbort, { once: true });
 
+    const forwardProgress = createMonotonicProgressForwarder(options.onProgress);
     const videoId = this.allocateId('vpass1');
     const mlPromise = mlClient
       .startVideoScan(channel.port2, {
@@ -173,7 +211,7 @@ class VideoClient {
         temporalPaddingSec: options.temporalPaddingSec,
         autoConvert: options.autoConvert,
         strictness: options.strictness,
-        onProgress: options.onProgress,
+        onProgress: forwardProgress,
         signal: linkedAbort.signal,
       })
       .catch((err: unknown) => {
@@ -188,7 +226,7 @@ class VideoClient {
       tier: options.tier,
       temporalPaddingSec: options.temporalPaddingSec,
       sampleFpsOverride: options.sampleFpsOverride,
-      onProgress: options.onProgress,
+      onProgress: forwardProgress,
       signal: linkedAbort.signal,
     }).catch((err: unknown) => {
       recordRootError(err);

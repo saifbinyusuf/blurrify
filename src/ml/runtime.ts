@@ -8,6 +8,7 @@ import { loadModelBytes, warmOrtRuntimeCache } from '../storage/modelCache';
 import type {
   ExecutionBackend,
   ModelDownloadProgress,
+  ModelManifest,
 } from '../types/pipeline';
 import { float16BitsToFloat32, float32ToFloat16Bits } from './nms';
 
@@ -254,6 +255,17 @@ export class OrtRuntimeManager {
     });
   }
 
+  getWarmModelIds(): Set<ModelId> {
+    const ids = new Set<ModelId>();
+    for (const id of this.sessions.keys()) ids.add(id);
+    for (const id of this.prefetchedBytes.keys()) ids.add(id);
+    return ids;
+  }
+
+  clearPrefetchedBytes(): void {
+    this.prefetchedBytes.clear();
+  }
+
   /**
    * Starts parallel Cache API / network byte loads for multiple models so
    * subsequent `getSession` calls don't serialize on I/O.
@@ -261,15 +273,23 @@ export class OrtRuntimeManager {
   prefetchModelBytes(
     modelIds: readonly ModelId[],
     options?: {
+      manifest?: ModelManifest;
       onProgress?: (progress: ModelDownloadProgress) => void;
       signal?: AbortSignal;
     },
-  ): void {
+  ): Promise<void> {
+    const pending: Array<Promise<{ bytes: ArrayBuffer; fromCache: boolean }>> = [];
     for (const modelId of modelIds) {
-      if (this.sessions.has(modelId) || this.prefetchedBytes.has(modelId)) {
+      if (this.sessions.has(modelId)) {
+        continue;
+      }
+      const existing = this.prefetchedBytes.get(modelId);
+      if (existing) {
+        pending.push(existing);
         continue;
       }
       const promise = loadModelBytes(modelId, {
+        manifest: options?.manifest,
         onProgress: options?.onProgress,
         signal: options?.signal,
       })
@@ -280,12 +300,15 @@ export class OrtRuntimeManager {
         });
       void promise.catch(() => {});
       this.prefetchedBytes.set(modelId, promise);
+      pending.push(promise);
     }
+    return Promise.all(pending).then(() => undefined);
   }
 
   private async takeOrLoadModelBytes(
     modelId: ModelId,
     options?: {
+      manifest?: ModelManifest;
       onProgress?: (progress: ModelDownloadProgress) => void;
       signal?: AbortSignal;
     },
@@ -296,6 +319,7 @@ export class OrtRuntimeManager {
       return prefetched;
     }
     const loaded = await loadModelBytes(modelId, {
+      manifest: options?.manifest,
       onProgress: options?.onProgress,
       signal: options?.signal,
     });
@@ -335,6 +359,7 @@ export class OrtRuntimeManager {
   async getSession(
     modelId: ModelId,
     options?: {
+      manifest?: ModelManifest;
       onProgress?: (progress: ModelDownloadProgress) => void;
       signal?: AbortSignal;
       forceWasm?: boolean;

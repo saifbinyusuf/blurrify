@@ -37,11 +37,19 @@ export function ScanProgress({
 
   const isError = errorMessage !== null;
   const isDownloading = progress?.phase === 'downloading';
-  const percent =
+  const rawPercent =
     progress && Number.isFinite(progress.percent)
-      ? Math.max(0, Math.min(100, Math.round(progress.percent)))
+      ? Math.max(0, Math.min(100, progress.percent))
       : null;
-  const isIndeterminate = !isError && (progress === null || percent === 0);
+  const displayPercent = rawPercent !== null ? Math.round(rawPercent) : null;
+  const isIndeterminate =
+    !isError && (progress === null || rawPercent === null || rawPercent === 0);
+  const heading =
+    progress === null
+      ? t('videoScan.preparingHeading')
+      : isDownloading
+        ? t('videoScan.downloadingHeading')
+        : t('videoScan.scanningHeading');
 
   if (isError) {
     return (
@@ -98,9 +106,7 @@ export function ScanProgress({
               tabIndex={-1}
               className="text-lg font-bold tracking-tight text-primary"
             >
-              {isDownloading
-                ? t('videoScan.downloadingHeading')
-                : t('videoScan.scanningHeading')}
+              {heading}
             </h1>
             <p className="mt-0.5 truncate text-xs text-muted">
               {videoFile.name}
@@ -130,14 +136,15 @@ export function ScanProgress({
           <span className="shrink-0 font-semibold text-primary tabular-nums">
             {isIndeterminate
               ? '—'
-              : t('videoScan.percentLabel', { percent: percent ?? 0 })}
+              : t('videoScan.percentLabel', { percent: displayPercent ?? 0 })}
           </span>
         </div>
 
         <progress
+          key={progress?.phase ?? 'preparing'}
           className="blurrify-progress"
           max={100}
-          value={isIndeterminate ? undefined : (percent ?? 0)}
+          value={isIndeterminate ? undefined : (rawPercent ?? 0)}
           aria-labelledby={progressLabelId}
         />
 
@@ -154,10 +161,10 @@ export function ScanProgress({
           aria-live="polite"
           className="sr-only"
         >
-          {isDownloading
-            ? t('videoScan.downloadingHeading')
-            : t('videoScan.scanningHeading')}{' '}
-          {isIndeterminate ? '' : t('videoScan.percentLabel', { percent: percent ?? 0 })}
+          {heading}{' '}
+          {isIndeterminate
+            ? ''
+            : t('videoScan.percentLabel', { percent: displayPercent ?? 0 })}
         </div>
       </div>
 

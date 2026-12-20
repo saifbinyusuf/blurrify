@@ -116,28 +116,6 @@ Only 4 bucketed events are ever dispatched (`model_loaded`, `scan_completed`, `v
 
 ---
 
-## Deploying to Cloudflare Pages (`$0/month`)
-
-**Production URL:** [https://blurrify.pages.dev/](https://blurrify.pages.dev/)
-
-Every asset in `dist/` is strictly under Cloudflare Pages' **25 MiB** per-file cap (largest file is `ort/ort-wasm-simd-threaded.jspi.wasm` at `~17.1 MiB`), and [`public/_headers`](./public/_headers) automatically configures `COOP: same-origin`, `COEP: credentialless`, security headers, and immutable caching for `/assets/*` and `/ort/*`.
-
-### Option A: Git-Connected Dashboard (Recommended)
-1. Push this repository to GitHub and create a **Cloudflare Pages** project connected to it.
-2. Build settings:
-   - **Framework preset:** Vite
-   - **Build command:** `npm run build`
-   - **Build output directory:** `dist`
-3. Under **Settings → Environment variables**, set **`NODE_VERSION` = `22`** (Vite 8 requires Node `20.19+` or `22.12+`) and optionally add `VITE_UMAMI_WEBSITE_ID` / `VITE_CF_BEACON_TOKEN`.
-
-### Option B: CLI Deploy
-```bash
-npm run deploy:pages
-# Runs: npm run build && npm run verify:pages && npx wrangler pages deploy dist --project-name blurrify
-```
-
----
-
 ## License
 
 - **Application Source Code:** [MIT License](./LICENSE) — Copyright © 2026 Saifullah Bin Yusuf
