@@ -82,7 +82,7 @@ export const COMPARISON_TABLE: SpecTable = {
     {
       label: 'Permanent MP4 / WebM Export',
       values: [
-        'Yes — H.264 MP4 & VP9 WebM + lossless audio',
+        'Yes — MP4 & WebM with original audio',
         'Yes — cloud re-encode queue',
         'Primarily live web viewing (not a full local editor)',
       ],
@@ -96,9 +96,9 @@ export const COMPARISON_TABLE: SpecTable = {
       ],
     },
     {
-      label: 'Interactive Review (Zero Re-Scan)',
+      label: 'Preview & Adjust',
       values: [
-        'Live Gaussian/Pixelate/Black, temporal ±0.3s, per-track overrides',
+        'Instant style switching and per-person overrides',
         'Timeline keyframing required for fixes',
         'Automatic overlay on live webpages',
       ],
@@ -106,7 +106,7 @@ export const COMPARISON_TABLE: SpecTable = {
     {
       label: 'Offline Airplane Mode Support',
       values: [
-        'Yes — installable PWA + SHA-256 cached ONNX weights',
+        'Yes — works offline once saved',
         'No — requires active upload/download',
         'Requires webpages to browse',
       ],
@@ -234,106 +234,60 @@ export const SEO_ROUTES: readonly SeoRoute[] = [
     breadcrumbLabel: 'Home',
     title: 'blurrify — Free Offline AI Video & Image Blur (Faces, People, Awrah)',
     description:
-      'Blur faces, women, men, or awrah in videos and photos 100% locally in your browser. Free, zero-signup, zero-watermark, zero uploads, works offline via WebGPU.',
-    eyebrow: 'Zero-Signup · Zero Watermark · Free Forever',
-    h1: 'Blur faces, people, or awrah locally in your browser.',
+      'Blur faces, women, men, or awrah in videos and photos privately in your browser. Free, no signup, no watermark, nothing uploaded, and works offline.',
+    eyebrow: 'Free · No Signup · No Watermark',
+    h1: 'Blur faces, people, or awrah right in your browser.',
     subheading:
-      'Drop a video or image batch to scan and export permanently blurred files on your own hardware. Zero bytes ever leave your device.',
+      'Drop a video or photos to blur them privately on your own device. Nothing is ever uploaded.',
     defaultPreset: 'women',
     mediaFocus: 'both',
     priority: 1.0,
     changefreq: 'weekly',
     ogAlt:
-      'blurrify offline AI video and image privacy and modesty blur studio showing local zero-upload WebGPU processing',
+      'blurrify private offline video and image blur app for faces, women, men, and awrah with zero uploads',
     highlights: [
       {
-        title: '1. Drop Video or Photo Batch',
+        title: '1. Drop a video or photos',
         detail:
-          'Load MP4, WebM, or MOV videos—or batches of JPG, PNG, and WebP photos—directly into browser memory without uploading a single byte.',
+          'Add an MP4, WebM, or MOV video — or a batch of JPG, PNG, or WebP photos — right from your device.',
       },
       {
-        title: '2. Local Two-Pass AI Scan & Live Review',
+        title: '2. Choose what to blur',
         detail:
-          'WebGPU / WASM ONNX models detect silhouettes, faces, or awrah with scene-cut-aware temporal tracking. Switch Gaussian, Pixelate, Solid Black, or per-track overrides instantaneously with zero re-scanning.',
+          'Pick Women, Men, NSFW / Awrah, or All Faces, plus your blur style and audio preference.',
       },
       {
-        title: '3. Export Clean MP4, WebM, or .ZIP',
+        title: '3. Preview and download',
         detail:
-          'WebCodecs + Mediabunny composite and encode locally with lossless original audio passthrough, optional Mute/720p guardrails, direct-to-disk streaming, and zero watermarks.',
+          'Review every blur, tweak individual people or areas if needed, and save clean files with no watermark.',
       },
     ],
-    sections: [
-      {
-        id: 'what-is-blurrify',
-        heading: 'What is blurrify and how does it blur videos without uploading them?',
-        summary:
-          'blurrify is a free, open-source, 100% client-side AI video and image privacy and modesty blurring studio that runs entirely inside your browser. Every step—demuxing, decoding, ONNX inference, ByteTrack-lite tracking, WebGL2 blur compositing, and H.264/VP9 encoding—executes on your own GPU or CPU with zero server compute and zero media leaving your device.',
-        bullets: [
-          'Zero uploads & verifiable offline mode: after caching your chosen preset models once, turn on Airplane Mode and convert videos with 0 network bytes transferred.',
-          'Four purpose-built presets: Blur Women (Face + Body), Blur NSFW / Awrah Only, Blur Men (Face + Body), and Blur All Faces (~227 KB YuNet default).',
-          'Instant Interactive Review Studio: adjust blur style, intensity, mask dilation padding, ±0.3s temporal padding, Balanced vs Strict strictness, SegFormer clothing layers, and per-track Auto/Blur/Unblur overrides with zero re-scanning.',
-          'Export guardrails built for long clips: lossless original audio passthrough, Mute/Strip Audio, 720p downscale toggle, and Chromium StreamTarget direct-to-disk streaming.',
-        ],
-      },
-      {
-        id: 'verify-zero-upload-privacy',
-        heading: 'How can you verify that zero bytes leave your device?',
-        summary:
-          'Unlike cloud video redaction apps that ask you to trust a privacy policy, blurrify lets you prove zero-upload operation directly in your browser. Pre-download your preset weights in the Models drawer, switch your browser or OS offline, reload the PWA, and export a full video with zero network activity.',
-        bullets: [
-          'Open Models in the header and download a preset (every ONNX file is verified against its exact SHA-256 digest via crypto.subtle.digest before caching in CacheStorage).',
-          'Enable Offline Mode in DevTools Network tab or turn on device Airplane Mode.',
-          'Reload blurrify: the header switches to Offline Mode, served locally from the Workbox Service Worker with Cross-Origin Isolation intact.',
-          'Scan and export a video or photo batch and confirm 0 network bytes transferred.',
-        ],
-      },
-    ],
-    table: COMPARISON_TABLE,
+    sections: [],
     faqs: [
       {
-        question: 'Does blurrify upload my videos or photos to any server?',
+        question: 'Does blurrify upload my videos or photos?',
         answer:
-          'No. Zero media bytes ever leave your device. Decoding, ONNX AI inference, tracking, WebGL2 blurring, and MP4/WebM encoding all run locally inside browser Web Workers on your own hardware.',
+          'No. Everything runs privately inside your browser on your own device. Your videos and photos never leave your phone or computer.',
       },
       {
-        question: 'Is blurrify completely free and without watermarks?',
+        question: 'Is blurrify free and without watermarks?',
         answer:
-          'Yes. blurrify is 100% free with no account signup, no usage caps, no watermarks, and MIT-licensed open-source application code.',
+          'Yes. It is completely free to use with no account signup, no usage limits, and no watermarks on your saved videos or photos.',
       },
       {
-        question: 'How is blurrify different from HaramBlur or cloud editors like VEED and Kapwing?',
+        question: 'What can blurrify blur automatically?',
         answer:
-          'Browser extensions like HaramBlur focus primarily on real-time blurring while you browse websites, while cloud editors like VEED or Kapwing require uploading raw footage and paying for unwatermarked automated tracking. blurrify is a dedicated offline studio for permanently exporting clean blurred MP4/WebM videos and photo batches locally with interactive per-track control.',
+          'Choose from four presets: Blur Women (faces and bodies), Blur Men (faces and bodies), Blur NSFW / Awrah (exposed areas plus optional hair, arms, legs, and faces), or Blur All Faces.',
       },
       {
-        question: 'Can blurrify blur women, men, or specific awrah regions automatically?',
+        question: 'Does it keep the original audio in videos?',
         answer:
-          'Yes. blurrify includes dedicated presets for Blur Women (Face + Body), Blur Men (Face + Body), Blur NSFW / Awrah Only (localized NudeNet detections plus pixel-accurate SegFormer Hair, Arms, Legs, and Face toggles), and Blur All Faces.',
+          'Yes. Original audio is kept by default, and you can switch to Mute Audio with one click if you prefer a silent export.',
       },
       {
-        question: 'Why does blurrify prevent brief unblurred flashes when someone enters the frame?',
+        question: 'Which formats are supported, and does it work offline?',
         answer:
-          'Pass 1 runs motion-adaptive tracking with scene-cut detection and applies scene-cut-clamped temporal lead/lag padding (±0.3s by default) plus isotropic mask dilation, covering subjects smoothly on frame 1 without bleeding blur across hard cuts.',
-      },
-      {
-        question: 'Does blurrify keep the original audio quality in exported videos?',
-        answer:
-          'Yes. By default blurrify passes through the original audio stream losslessly when exporting MP4 (or transcodes cleanly to Opus for WebM fallback), and also provides a one-click Mute / Strip Audio option.',
-      },
-      {
-        question: 'Which video and image formats are supported?',
-        answer:
-          'blurrify accepts MP4, WebM, and MOV videos (exported as H.264 MP4 or VP9 WebM) and batches of JPG, PNG, and WebP images (exported individually or bundled into a locally generated .zip archive).',
-      },
-      {
-        question: 'Which browsers support local WebGPU and video export?',
-        answer:
-          'Full local video export works in Chrome or Edge 113+, Firefox 130+, Safari 26+, and Android Chrome 113+. Image batch blurring works across all modern browsers via WebGPU or WebAssembly fallback.',
-      },
-      {
-        question: 'Can I install blurrify and run it completely offline?',
-        answer:
-          'Yes. blurrify is an installable Progressive Web App (PWA). Use the Models drawer to pre-download preset weights once, and the entire studio works offline in Airplane Mode.',
+          'You can blur MP4, WebM, and MOV videos as well as JPG, PNG, and WebP photos (individually or as a .ZIP). Once your chosen preset downloads on first use, you can even blur files offline.',
       },
     ],
     relatedPaths: [
@@ -345,6 +299,7 @@ export const SEO_ROUTES: readonly SeoRoute[] = [
       '/compare',
       '/offline-private-video-blur',
       '/how-it-works',
+      '/privacy-and-licenses',
     ],
   },
   {
@@ -352,90 +307,69 @@ export const SEO_ROUTES: readonly SeoRoute[] = [
     kind: 'tool',
     navLabel: 'Blur Faces',
     breadcrumbLabel: 'Blur Faces in Video',
-    title: 'Blur Faces in Video Online Free — Offline AI, No Watermark | blurrify',
+    title: 'Blur Faces in Video Online Free — Offline, No Watermark | blurrify',
     description:
-      'Automatically track and blur moving faces in MP4, WebM, or MOV videos 100% locally in your browser. ~227 KB AI model, zero uploads, zero watermark, GDPR-friendly.',
-    eyebrow: 'Blur All Faces Preset · ~227 KB Local Model · Zero Watermark',
-    h1: 'Automatically blur moving faces in video — 100% locally.',
+      'Automatically blur moving faces in MP4, WebM, or MOV videos privately in your browser. Free, no uploads, no watermark, and easy per-face adjustments.',
+    eyebrow: 'Blur All Faces · Private · No Watermark',
+    h1: 'Automatically blur moving faces in video — right in your browser.',
     subheading:
-      'Anonymize street interviews, dashcams, classrooms, or bystanders in MP4, WebM, and MOV clips directly on your GPU/CPU with zero cloud uploads and instant per-face overrides.',
+      'Protect privacy in street interviews, dashcam clips, classrooms, or crowd footage directly on your device with zero uploads and simple per-face controls.',
     defaultPreset: 'all_faces',
     mediaFocus: 'video',
     priority: 0.95,
     changefreq: 'weekly',
     ogAlt:
-      'blurrify automatic offline face blurring in video with zero uploads and per-face Review Studio controls',
+      'blurrify automatic offline face blurring in video with zero uploads and simple per-face controls',
     highlights: [
       {
-        title: 'Ultra-Lightweight ~227 KB Face Detector',
+        title: 'Fast & Private on Your Device',
         detail:
-          'Standard tier downloads OpenCV Zoo YuNet (~227 KB) once for near-instant startup; opt into High Accuracy (SCRFD-10g, ~16 MB) for crowded or distant street footage.',
+          'No waiting for cloud uploads or server queues. Standard accuracy is fast for everyday clips, and High handles crowds and distant faces.',
       },
       {
-        title: 'Unblur Specific Speakers Without Re-Scanning',
+        title: 'Keep Speakers Clear, Blur Bystanders',
         detail:
-          'Keep the interviewer or presenter sharp while blurring every bystander: toggle Auto, Blur, or Unblur per persistent face track live in Review Studio.',
+          'After scanning, toggle any individual face between Auto, Blur, and Unblur right in the preview without starting over.',
       },
       {
-        title: 'GDPR & Journalism-Grade Zero Uploads',
+        title: 'Clean, Watermark-Free Exports',
         detail:
-          'Unredacted source footage never touches third-party cloud storage—ideal for legal evidence, medical clips, workplace training, and citizen journalism.',
+          'Save permanent MP4 or WebM videos with original audio preserved — or mute audio in one click for full anonymity.',
       },
     ],
     sections: [
       {
         id: 'how-local-face-blur-works',
-        heading: 'How does blurrify track and blur moving faces in a video?',
+        heading: 'How to blur moving faces in a video',
         summary:
-          'blurrify uses a two-pass browser pipeline: Pass 1 decodes your clip via WebCodecs, detects faces across motion-adaptive frames using YuNet or SCRFD-10g, links them into persistent tracks via ByteTrack-lite Hungarian/GIoU matching, and clamps temporal padding at scene cuts. Pass 2 composites WebGL2 Gaussian, Pixelate, or Solid Black blurs and exports a clean MP4 or WebM with original audio.',
+          'Drop an MP4, WebM, or MOV clip, pick Blur All Faces, and click Blur Video. Once scanned, preview your clip, switch between Soft Blur, Pixelate, or Solid Black, unblur anyone who should stay visible, and export your clean video privately.',
         bullets: [
-          'Zero frame-1 face leaks: ±0.3s temporal lead/lag padding anticipates faces entering or turning while clamping cleanly at hard scene cuts.',
-          'Anti-ghosting union envelopes prevent rectangular edge jitter during rapid head motion.',
-          'Switch between Gaussian Blur, Pixelate, and Solid Black plus intensity and mask padding sliders instantaneously before exporting.',
+          'Works smoothly even when faces enter the frame suddenly or turn sideways.',
+          'Choose Standard accuracy for quick everyday videos or High for busy street scenes and distant faces.',
+          'Nothing is ever uploaded — ideal for journalism, education, workplace clips, and personal videos.',
         ],
       },
-      {
-        id: 'standard-vs-high-faces',
-        heading: 'Should I choose Standard (YuNet) or High Accuracy (SCRFD-10g)?',
-        summary:
-          'Use Standard tier (YuNet, ~227 KB) for crisp close-up or medium-shot interviews where fast scanning matters most. Switch to High Accuracy tier (SCRFD-10g, ~16 MB) for wide-angle crowds, small distant faces, angled profiles, or low-light dashcam footage.',
-      },
     ],
-    table: {
-      id: 'face-blur-tiers-table',
-      caption: 'Face blurring preset models and recommended footage types',
-      headers: ['Quality Tier', 'ONNX Model', 'One-Time Download', 'Best Use Cases'],
-      rows: [
-        {
-          label: 'Standard (Default)',
-          values: ['YuNet 2023mar (MIT)', '~227 KB', 'Vlogs, interviews, indoor clips, mobile browsers'],
-        },
-        {
-          label: 'High Accuracy (Opt-In)',
-          values: ['SCRFD-10g (Research-NC)', '~16 MB', 'Crowded streets, distant faces, angled profiles, dashcams'],
-        },
-      ],
-    },
     faqs: [
       {
-        question: 'Can I blur everyone in a street interview except the main speaker?',
+        question: 'Can I blur everyone except the main speaker?',
         answer:
-          'Yes. After Pass 1 scans your video, open Interactive Review Studio and set the main speaker’s persistent track override to Unblur while keeping all bystanders on Auto or Blur—no re-scanning required.',
+          'Yes. In the preview screen, find the speaker under Detected Faces and set them to Unblur while everyone else stays blurred.',
       },
       {
-        question: 'Is there a video length or file size limit for blurring faces?',
+        question: 'Is there a video length or file size limit?',
         answer:
-          'blurrify imposes no artificial upload caps or paywalls because everything runs on your device. For large exports (>500 MiB estimated), Chromium browsers support StreamTarget direct-to-disk streaming plus an optional 720p downscale guardrail to keep RAM flat.',
+          'There are no upload caps or paywalls because processing happens on your device. For very large videos, you can export in 720p or save directly to a file to keep memory usage low.',
       },
       {
-        question: 'Does local face blurring preserve original audio?',
+        question: 'Does blurring faces keep the original audio?',
         answer:
-          'Yes. Original audio is passed through losslessly in MP4 exports by default, or you can toggle Mute / Strip Audio to anonymize voices as well.',
+          'Yes. Original audio is kept by default, or you can toggle Mute Audio before exporting.',
       },
       {
-        question: 'Is blurrify suitable for GDPR or HIPAA-sensitive video redaction?',
+        question: 'Do my videos get uploaded anywhere?',
         answer:
-          'Because 0 bytes of source or exported video leave your machine and the PWA operates completely offline once cached, raw personally identifiable footage is never exposed to third-party cloud servers.',
+          'No. Your original and blurred videos stay strictly on your own device.',
       },
     ],
     relatedPaths: [
@@ -450,98 +384,69 @@ export const SEO_ROUTES: readonly SeoRoute[] = [
     kind: 'tool',
     navLabel: 'Blur Women',
     breadcrumbLabel: 'Blur Women in Video',
-    title: 'Automatically Blur Women in Video Offline — Free Local AI | blurrify',
+    title: 'Automatically Blur Women in Video Offline — Free & Private | blurrify',
     description:
-      'Automatically blur women (face + full body silhouette) in MP4, WebM, or MOV videos and photos 100% locally in your browser. Hijab-aware AI, zero uploads, zero watermark.',
-    eyebrow: 'Blur Women (Face + Body) Preset · Full Silhouette · Hijab-Aware AI',
+      'Automatically blur women (face and full body) in MP4, WebM, or MOV videos and photos privately in your browser. Zero uploads, no watermark, works offline.',
+    eyebrow: 'Blur Women · Face + Body · Free & Private',
     h1: 'Automatically blur women in videos and photos — offline & free.',
     subheading:
-      'Full-body silhouette segmentation paired with angled face detection, balanced gender voting, and hijab-aware MobileCLIP2 track consensus—running 100% on your own device.',
+      'Cover women’s faces and full bodies automatically across videos and photo batches — privately on your own device with zero uploads.',
     defaultPreset: 'women',
     mediaFocus: 'both',
     priority: 0.95,
     changefreq: 'weekly',
     ogAlt:
-      'blurrify automatic offline female face and full-body silhouette blurring studio with hijab-aware AI',
+      'blurrify private offline tool to blur women in videos and photos with face and body coverage',
     highlights: [
       {
-        title: 'True Full-Body Silhouette Masking',
+        title: 'Natural Full-Body Coverage',
         detail:
-          'Uses RF-DETR-Seg person segmentation rather than crude rectangles, hugging natural movement cleanly with smooth opaque WebGL2 blur interiors.',
+          'Follows the shape of each person smoothly as they move instead of stamping rigid rectangles across the screen.',
       },
       {
-        title: 'Hijab-Aware & Bidirectional Track Consensus',
+        title: 'Balanced or Strict Mode',
         detail:
-          'Combines SCRFD face landmarks, FairFace ViT classification, and MobileCLIP2 upper-body Re-ID so subjects remain accurately tracked even when turned away or wearing headwear.',
+          'Use Balanced to blur confirmed matches only, or Strict to also cover people when the view is unclear or turned away.',
       },
       {
-        title: 'Balanced vs Strict (Modesty-First) Modes',
+        title: 'Easy Per-Person Adjustments',
         detail:
-          'Switch between Balanced (blur confirmed female tracks) and Strict (also blur ambiguous or back-turned person tracks) instantaneously in Review Studio.',
+          'Switch between Soft Blur, Pixelate, and Solid Black, or flip any person between Auto, Blur, and Unblur before saving.',
       },
     ],
     sections: [
       {
         id: 'how-blur-women-pipeline-works',
-        heading: 'How does blurrify detect and blur women accurately across an entire clip?',
+        heading: 'How automatic blurring for women works',
         summary:
-          'Single-frame face classifiers fail whenever someone turns sideways, wears a headscarf, or walks away from the camera. blurrify solves this with a two-pass dual-stream architecture: RF-DETR-Seg extracts full-body silhouettes, SCRFD + FairFace ViT vote across every visible frame of a track, and Phase 1B MobileCLIP2 reconciles headscarves and same-shot identities before Pass 2 renders the final video.',
+          'Simply drop your video or photos, pick Blur Women, and start the scan. Each person is followed across the clip so coverage stays consistent even when they turn away, wear headwear, or move through the scene. Review the preview, make any quick tweaks, and download.',
         bullets: [
-          'Bidirectional confidence-weighted voting: if a person’s face is clear at second 4, that track consensus propagates backwards to frame 1 and forwards across the whole shot.',
-          'Scene-cut clamping prevents identity bleed across abrupt camera cuts.',
-          'Instant per-track overrides let you flip any individual track between Auto, Blur, and Unblur without re-running AI inference.',
+          'Keeps coverage steady from start to finish without flickering when someone turns sideways.',
+          'Switch between Balanced and Strict settings instantly in the preview screen.',
+          'No uploads, no watermarks, and original audio is kept unless you choose to mute it.',
         ],
       },
-      {
-        id: 'balanced-vs-strict-women',
-        heading: 'When should I use Balanced vs Strict (Modesty-First) mode?',
-        summary:
-          'Balanced mode blurs only person tracks whose bidirectional consensus confirms a female subject, minimizing false blurs on male speakers. Strict (Modesty-First) mode also blurs person tracks whose face never became clearly visible (such as distant background walkers or back-turned silhouettes), prioritizing modesty over precision.',
-      },
     ],
-    table: {
-      id: 'women-preset-models-table',
-      caption: 'Blur Women preset ONNX pipeline across Standard and High Accuracy tiers',
-      headers: ['Stage', 'Standard Tier (~132–153 MB)', 'High Accuracy Tier (~299–380 MB)', 'Role'],
-      rows: [
-        {
-          label: '1. Silhouette Segmentation',
-          values: ['RF-DETR-Seg Nano (Q8/FP16)', 'RF-DETR-Seg Medium (FP16)', 'Pixel-accurate person body masks'],
-        },
-        {
-          label: '2. Face Detection',
-          values: ['SCRFD-2.5G (5-pt)', 'SCRFD-10G (5-pt)', 'Angled & headscarf-capable face alignment'],
-        },
-        {
-          label: '3. Gender Voting',
-          values: ['FairFace ViT (Q4 / Q4F16)', 'FairFace ViT (Q8 / FP16)', 'Demographically balanced track consensus'],
-        },
-        {
-          label: '4. Modesty & Re-ID',
-          values: ['MobileCLIP2-S0', 'MobileCLIP2-S2', 'Hijab-aware disambiguation & same-shot linking'],
-        },
-      ],
-    },
     faqs: [
       {
-        question: 'Does blurrify work for creators editing Islamic, dawah, or family-safe clips?',
+        question: 'Is this good for podcasts, lectures, and family-safe videos?',
         answer:
-          'Yes. blurrify exports permanent H.264 MP4 or VP9 WebM files with zero watermarks and lossless audio passthrough, making it ready for YouTube, podcast clips, lectures, and private family archives without uploading footage online.',
+          'Yes. You get clean, watermark-free MP4 or WebM videos with original audio intact, ready to share privately or publish online.',
       },
       {
-        question: 'What if a woman wears a hijab or only appears from behind?',
+        question: 'What if someone is wearing a hijab or only seen from behind?',
         answer:
-          'SCRFD handles angled and framed faces, MobileCLIP2 provides hijab-aware upper-body disambiguation and same-shot Re-ID, and switching to Strict (Modesty-First) automatically covers person tracks whose face remained hidden.',
+          'blurrify is designed to handle headscarves and angled views, and Strict mode also blurs anyone whose face isn’t clearly visible.',
       },
       {
-        question: 'Can I switch from Gaussian Blur to Solid Black or Pixelate after scanning?',
+        question: 'Can I change the blur style after scanning?',
         answer:
-          'Yes. In Interactive Review Studio you can toggle Gaussian, Pixelate, or Solid Black, adjust mask padding and temporal padding, and toggle Strict vs Balanced with zero re-scanning.',
+          'Yes. Switch between Soft Blur, Pixelate, and Solid Black, adjust strength and size, or toggle Strictness right in the preview.',
       },
       {
-        question: 'Can I use this preset offline after downloading the models once?',
+        question: 'Can I use it offline after the first time?',
         answer:
-          'Yes. All four models download once into browser CacheStorage with SHA-256 verification and persist offline until you choose to clear them in the Models drawer.',
+          'Yes. Once the Blur Women preset finishes its one-time setup download, you can use it offline without uploading anything.',
       },
     ],
     relatedPaths: [
@@ -556,98 +461,69 @@ export const SEO_ROUTES: readonly SeoRoute[] = [
     kind: 'tool',
     navLabel: 'Blur Awrah / NSFW',
     breadcrumbLabel: 'Blur Awrah & NSFW',
-    title: 'Blur Awrah & NSFW in Video Offline — Hair, Arms, Legs & Body AI | blurrify',
+    title: 'Blur Awrah & NSFW in Video Offline — Hair, Arms, Legs & Body | blurrify',
     description:
-      'Automatically blur NSFW or awrah regions (hair, arms, legs, face, exposed body parts) in videos and images 100% locally in your browser. Zero uploads, zero signup.',
-    eyebrow: 'Blur NSFW / Awrah Only Preset · NudeNet v3 + SegFormer-B2-Clothes',
-    h1: 'Blur NSFW or awrah regions in video and photos — zero uploads.',
+      'Automatically blur NSFW or awrah areas (hair, arms, legs, faces, and exposed regions) in videos and photos privately in your browser. Zero uploads.',
+    eyebrow: 'Blur NSFW / Awrah · Private · No Watermark',
+    h1: 'Blur NSFW or awrah areas in video and photos — zero uploads.',
     subheading:
-      'Combine localized NudeNet v3 anatomical detection with pixel-accurate SegFormer semantic masks for Hair, Arms, Legs, and Faces—all processed strictly on your device.',
+      'Automatically cover exposed areas, plus optional hair, arms, legs, and faces — processed strictly on your own device with zero uploads.',
     defaultPreset: 'nsfw_awrah',
     mediaFocus: 'both',
     priority: 0.95,
     changefreq: 'weekly',
     ogAlt:
-      'blurrify local AI NSFW and awrah video blurring with toggleable SegFormer Hair, Arms, Legs, and Face masks',
+      'blurrify private offline NSFW and awrah video blurring with optional hair, arms, legs, and face coverage',
     highlights: [
       {
-        title: 'Toggle Hair, Arms, Legs & Face Live',
+        title: 'Choose Exactly What to Cover',
         detail:
-          'SegFormer-B2-Clothes parses clothing and body regions at the pixel level so you can toggle Hair, Arms, Legs, and Face layers instantaneously with zero re-scanning.',
+          'Turn Hair, Arms, Legs, and Faces on or off directly in the preview without needing to scan your video or photo again.',
       },
       {
-        title: 'Localized NudeNet v3 Detection',
+        title: 'Targeted Area Blurring',
         detail:
-          'Masks exposed anatomical regions cleanly instead of blurring the entire screen, preserving surrounding context in educational, news, or entertainment clips.',
+          'Covers only the selected areas instead of blurring the entire frame, keeping the rest of your video clear and watchable.',
       },
       {
-        title: 'Zero-Upload Peace of Mind for Sensitive Clips',
+        title: 'Private by Design',
         detail:
-          'Sensitive or immodest videos never pass through an external API, cloud bucket, or human moderation queue—every pixel stays strictly inside local memory.',
+          'Sensitive footage never touches an external server, cloud account, or third-party moderation queue.',
       },
     ],
     sections: [
       {
         id: 'how-awrah-nsfw-blur-works',
-        heading: 'How does the Blur NSFW / Awrah Only preset work locally?',
+        heading: 'How to blur awrah or NSFW areas privately',
         summary:
-          'blurrify pairs two complementary local ONNX models in one scan: NudeNet v3 detects localized exposed/NSFW bounding regions, while SegFormer-B2-Clothes generates pixel-accurate semantic masks for Hair, Arms, Legs, and Faces. Because every layer is stored during Pass 1, you can toggle individual awrah layers and confidence thresholds live in Review Studio without waiting for another scan.',
+          'Drop a video or photos, choose Blur NSFW / Awrah, and start the scan. On the preview screen, check which extra areas you want covered (Hair, Arms, Legs, or Faces), adjust blur strength and style, unblur any false positives, and download your finished file.',
         bullets: [
-          'Standard tier (~39 MB WASM / ~65 MB WebGPU): NudeNet-320n + SegFormer-B2-Clothes.',
-          'High Accuracy tier (~126 MB WASM / ~152 MB WebGPU): NudeNet-640m + SegFormer-B2-Clothes for smaller or fast-moving subjects.',
-          'Works on both videos (MP4/WebM/MOV) and image batches (JPG/PNG/WebP → .ZIP).',
+          'Pick Soft Blur, Pixelate, or Solid Black and adjust sensitivity under Fine-tune.',
+          'Works for both single videos (MP4, WebM, MOV) and photo batches (JPG, PNG, WebP to .ZIP).',
+          'Completely private: zero files or frames are ever sent over the internet.',
         ],
       },
-      {
-        id: 'why-local-nsfw-redaction',
-        heading: 'Why use an offline client-side tool for NSFW or awrah redaction?',
-        summary:
-          'Uploading sensitive footage to cloud redaction tools risks server logs, third-party storage retention, or automated account flags. Running NudeNet and SegFormer directly on your own WebGPU/WASM runtime guarantees zero network transfer, instant verification in Airplane Mode, and complete ownership of input and output files.',
-      },
     ],
-    table: {
-      id: 'awrah-layers-table',
-      caption: 'Toggleable semantic and anatomical layers in Blur NSFW / Awrah Only mode',
-      headers: ['Layer / Detector', 'Model Engine', 'Live Toggle Without Re-Scan', 'Primary Purpose'],
-      rows: [
-        {
-          label: 'Exposed / NSFW Regions',
-          values: ['NudeNet v3 (320n / 640m)', 'Threshold & extra classes live', 'Localized censorship of exposed anatomy'],
-        },
-        {
-          label: 'Hair Mask',
-          values: ['SegFormer-B2-Clothes', 'Instant checkbox toggle', 'Pixel-level hair coverage for modesty'],
-        },
-        {
-          label: 'Arms & Legs Masks',
-          values: ['SegFormer-B2-Clothes', 'Instant checkbox toggle', 'Localized limb coverage without blurring whole scene'],
-        },
-        {
-          label: 'Face Layer',
-          values: ['SegFormer-B2-Clothes / NudeNet', 'Instant checkbox toggle', 'Optional face masking alongside awrah regions'],
-        },
-      ],
-    },
     faqs: [
       {
-        question: 'Can I blur only hair, arms, and legs without blurring the entire person?',
+        question: 'Can I blur only hair, arms, and legs without blurring everything?',
         answer:
-          'Yes. The Blur NSFW / Awrah Only preset uses SegFormer-B2-Clothes to isolate Hair, Arms, Legs, and Face pixels independently, and you can toggle each layer on or off live in Review Studio.',
+          'Yes. Check only the areas you want under Also Blur in the preview screen and the blur updates immediately.',
       },
       {
-        question: 'Does any image or frame get sent to a cloud moderation API?',
+        question: 'Are any photos or video frames sent to a cloud service?',
         answer:
-          'Never. Both NudeNet v3 and SegFormer-B2-Clothes execute locally in a browser Web Worker using ONNX Runtime WebGPU or WASM.',
+          'Never. Every photo and video frame is processed strictly on your own device inside your browser.',
       },
       {
-        question: 'Can I also adjust sensitivity or override a false detection?',
+        question: 'Can I fix a missed area or remove a false blur?',
         answer:
-          'Yes. Open Advanced Tuning in Review Studio or Image Batch Studio to adjust the Confidence Threshold, enable additional modesty classes, or override individual regions between Auto, Blur, and Unblur.',
+          'Yes. Adjust Detection Sensitivity under Fine-tune, or set any detected area directly to Blur or Unblur.',
       },
       {
-        question: 'Does it work on both videos and batches of photos?',
+        question: 'Does this work on both videos and photos?',
         answer:
-          'Yes. Drop a single MP4/WebM/MOV video or drop multiple JPG/PNG/WebP images to blur and export individually or as a local .zip file.',
+          'Yes. Drop one video file or a batch of JPG, PNG, or WebP photos and export them privately.',
       },
     ],
     relatedPaths: [
@@ -662,64 +538,64 @@ export const SEO_ROUTES: readonly SeoRoute[] = [
     kind: 'tool',
     navLabel: 'Blur Men',
     breadcrumbLabel: 'Blur Men in Video',
-    title: 'Automatically Blur Men in Video & Photos Offline — Free AI | blurrify',
+    title: 'Automatically Blur Men in Video & Photos Offline — Free | blurrify',
     description:
-      'Automatically detect and blur men (face + full-body silhouette) in videos and images 100% locally in your browser. Zero uploads, zero watermarks, works offline.',
-    eyebrow: 'Blur Men (Face + Body) Preset · Full Silhouette · Temporal Tracking',
-    h1: 'Automatically blur men in videos and photos — 100% locally.',
+      'Automatically blur men (face and full body) in videos and photos privately in your browser. Zero uploads, zero watermarks, and works offline.',
+    eyebrow: 'Blur Men · Face + Body · Free & Private',
+    h1: 'Automatically blur men in videos and photos — right in your browser.',
     subheading:
-      'Mask male faces and full-body silhouettes across videos and image batches using two-pass local AI tracking, instant Review Studio overrides, and zero server uploads.',
+      'Cover men’s faces and full bodies automatically across videos and photo batches — privately on your own device with simple preview adjustments.',
     defaultPreset: 'men',
     mediaFocus: 'both',
     priority: 0.85,
     changefreq: 'monthly',
     ogAlt:
-      'blurrify automatic offline male face and full-body silhouette blurring tool running in the browser',
+      'blurrify private offline tool to blur men in videos and photos right in the browser',
     highlights: [
       {
-        title: 'Consistent Silhouette Tracking Across Shots',
+        title: 'Smooth Full-Body Coverage',
         detail:
-          'RF-DETR-Seg silhouettes combined with SCRFD + FairFace ViT voting and MobileCLIP2 Re-ID keep male tracks consistently covered across movement.',
+          'Follows each person naturally as they move across the frame, keeping coverage steady from start to finish.',
       },
       {
-        title: 'Balanced or Strict Ambiguous-Track Handling',
+        title: 'Balanced or Strict Mode',
         detail:
-          'Blur only confirmed male tracks in Balanced mode, or switch to Strict to cover ambiguous/back-turned subjects automatically.',
+          'Blur confirmed male matches only in Balanced mode, or switch to Strict to also cover anyone unclear or turned away.',
       },
       {
-        title: 'Clean MP4, WebM & Batch Photo Export',
+        title: 'Clean Video & Photo Exports',
         detail:
-          'Keep original lossless audio (or mute audio), choose Gaussian/Pixelate/Solid Black, and export directly on your own hardware.',
+          'Choose Soft Blur, Pixelate, or Solid Black, keep or mute audio, and save watermark-free files locally.',
       },
     ],
     sections: [
       {
         id: 'how-blur-men-works',
-        heading: 'How does the Blur Men (Face + Body) preset work?',
+        heading: 'How to blur men in videos and photos',
         summary:
-          'The Blur Men preset uses the exact same two-pass silhouette segmentation and bidirectional gender-consensus tracking pipeline as Blur Women, configured to target male tracks. Because gender consensus aggregates confidence across every frame of a shot, subjects remain covered cleanly even when turning away or walking past obstacles.',
+          'Drop a video or photos, choose Blur Men, and click start. Review every detected person in the preview screen, switch any individual between Auto, Blur, and Unblur, and export cleanly with no uploads or watermarks.',
         bullets: [
-          'Works offline after caching Standard (~132–153 MB) or High Accuracy (~299–380 MB) models once.',
-          'Interactive Review Studio supports frame-accurate scrubbing, scene-cut jumps, and one-click per-track Auto/Blur/Unblur overrides.',
-          'Ideal for sisters-only event recordings, modesty-compliant video clips, and privacy-safe social sharing.',
+          'Great for sisters-only events, modesty-focused edits, and private family sharing.',
+          'Adjust blur style, strength, and Strictness live without re-scanning.',
+          'Works offline after your preset finishes its one-time setup download.',
         ],
       },
     ],
     faqs: [
       {
-        question: 'Can I keep women visible while blurring men in a video?',
+        question: 'Can I keep women visible while blurring men?',
         answer:
-          'Yes. Select the Blur Men (Face + Body) preset in Balanced mode so confirmed male tracks are blurred while confirmed female tracks remain unblurred, with manual overrides available per track in Review Studio.',
+          'Yes. Use the Blur Men preset in Balanced mode so matched men are blurred, and override any individual person manually in the preview if needed.',
       },
       {
-        question: 'Does Blur Men work on photos as well as videos?',
+        question: 'Does Blur Men work on photos too?',
         answer:
-          'Yes. Drop one or more JPG, PNG, or WebP images to blur male subjects locally and export individual files or a single .zip archive.',
+          'Yes. Drop one or more JPG, PNG, or WebP photos to blur and download them individually or together as a .ZIP.',
       },
       {
         question: 'Are any files uploaded when using Blur Men?',
         answer:
-          'No. All detection, segmentation, and rendering happen locally inside your browser with zero network transfers.',
+          'No. Everything runs privately on your own device with zero uploads.',
       },
     ],
     relatedPaths: [
@@ -734,64 +610,64 @@ export const SEO_ROUTES: readonly SeoRoute[] = [
     kind: 'tool',
     navLabel: 'Blur Photos',
     breadcrumbLabel: 'Blur Faces & People in Photos',
-    title: 'Batch Blur Faces, People & Awrah in Photos Offline — Free .ZIP | blurrify',
+    title: 'Batch Blur Faces, People & Awrah in Photos Offline — .ZIP | blurrify',
     description:
-      'Automatically blur faces, women, men, or awrah across batches of JPG, PNG, and WebP photos 100% locally in your browser. Zero uploads, instant preview, .ZIP export.',
-    eyebrow: 'Image Batch Studio · JPG / PNG / WebP · Client-Side .ZIP Export',
+      'Automatically blur faces, women, men, or awrah across batches of JPG, PNG, and WebP photos privately in your browser. Zero uploads, instant preview, .ZIP export.',
+    eyebrow: 'Batch Photo Blur · JPG / PNG / WebP · .ZIP Download',
     h1: 'Batch blur faces, people, or awrah in photos — 100% offline.',
     subheading:
-      'Drop one image or dozens of photos at once to detect and blur locally with live style controls, before/after compare, per-region overrides, and one-click .ZIP download.',
+      'Drop one photo or dozens at once to blur privately with instant before/after preview, per-person adjustments, and one-click .ZIP download.',
     defaultPreset: 'all_faces',
     mediaFocus: 'image',
     priority: 0.9,
     changefreq: 'weekly',
     ogAlt:
-      'blurrify offline batch photo blurring studio for JPG, PNG, and WebP with local ZIP export',
+      'blurrify offline batch photo blurring tool for JPG, PNG, and WebP with local ZIP export',
     highlights: [
       {
-        title: 'Multi-Image Batch Queue & Local .ZIP',
+        title: 'Blur Dozens of Photos at Once',
         detail:
-          'Drop dozens of JPG, PNG, or WebP photos together, review every detection individually, and export all blurred photos in a client-generated .zip via fflate.',
+          'Drop a full batch of JPG, PNG, or WebP photos, review each image in one place, and download everything together in a single .ZIP file.',
       },
       {
-        title: 'Works on Every Modern Browser',
+        title: 'Works on Phones & Computers',
         detail:
-          'Image Batch Studio requires no WebCodecs support—it runs locally on desktop and mobile browsers via WebGPU or WebAssembly fallback.',
+          'Photo blurring runs privately on almost every modern desktop and mobile browser with no app install required.',
       },
       {
-        title: 'Instant Compare & Per-Region Overrides',
+        title: 'Instant Before & After Preview',
         detail:
-          'Hold Compare Original, tweak Gaussian/Pixelate/Solid Black intensity and mask padding, toggle SegFormer Hair/Arms/Legs layers, or unblur any single person.',
+          'Compare the original image, change blur style and strength, toggle Hair/Arms/Legs coverage, or unblur any single person instantly.',
       },
     ],
     sections: [
       {
         id: 'photo-batch-workflow',
-        heading: 'How do I batch blur faces or people in photos without uploading them?',
+        heading: 'How to batch blur photos without uploading them',
         summary:
-          'Drop any number of JPG, PNG, or WebP photos onto blurrify, choose your preset (Blur All Faces, Blur Women, Blur Men, or Blur NSFW / Awrah Only), and click Scan & Blur Images. Every photo is processed inside a local Web Worker and rendered with WebGL2 (or Canvas 2D fallback) so you can inspect and download individual images or a single .zip archive with zero uploads.',
+          'Drop any number of JPG, PNG, or WebP photos onto blurrify, choose what you want to blur (All Faces, Women, Men, or NSFW / Awrah), and click Blur Photos. Preview every photo, make quick adjustments, and download individual images or one .ZIP archive — all privately on your device.',
         bullets: [
-          'Live blur controls update instantaneously without re-running the AI detector.',
-          'Supports 1-Click Auto-Convert if you want to skip manual review and trigger immediate download.',
-          'Works completely offline in Airplane Mode once your chosen preset model is cached.',
+          'Change Soft Blur, Pixelate, or Solid Black settings immediately without waiting for another scan.',
+          'Turn on Auto-download when done to skip the preview and save automatically.',
+          'No signup, no watermarks, and works offline once set up.',
         ],
       },
     ],
     faqs: [
       {
-        question: 'How many photos can I blur in a single batch?',
+        question: 'How many photos can I blur at once?',
         answer:
-          'There is no server cap or daily quota—you can drop entire event folders or photo batches limited only by your device memory, and export all outputs in one client-side .zip file.',
+          'There is no daily quota or account limit — you can blur as many photos as your device memory comfortably handles and export them all in one .ZIP file.',
       },
       {
-        question: 'Does batch photo blurring work on phones and older browsers?',
+        question: 'Does photo blurring work on mobile phones?',
         answer:
-          'Yes. Unlike video encoding which needs WebCodecs, Image Batch Studio runs cleanly across desktop and mobile browsers using WebGPU or WebAssembly.',
+          'Yes. Photo blurring works cleanly on modern mobile and desktop browsers without requiring video editing support.',
       },
       {
-        question: 'Can I blur only certain faces or people in a group photo?',
+        question: 'Can I keep certain faces clear in a group photo?',
         answer:
-          'Yes. Click any detected region in the Image Blur Studio panel to switch it between Auto, Blur, and Unblur before downloading.',
+          'Yes. Select any detected person or face in the sidebar and switch them between Auto, Blur, and Unblur before saving.',
       },
     ],
     relatedPaths: [

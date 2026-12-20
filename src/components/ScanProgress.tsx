@@ -3,7 +3,6 @@ import { AlertTriangle, ArrowLeft, Film, RotateCcw, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { formatDuration } from '../lib/media';
 import type {
-  ExecutionBackend,
   LoadedMediaFile,
   PresetMode,
   QualityTier,
@@ -14,7 +13,6 @@ interface ScanProgressProps {
   videoFile: LoadedMediaFile;
   preset: PresetMode;
   tier: QualityTier;
-  backend: ExecutionBackend;
   progress: WorkerProgressEvent | null;
   errorMessage: string | null;
   autoConvert?: boolean;
@@ -27,7 +25,6 @@ export function ScanProgress({
   videoFile,
   preset,
   tier,
-  backend,
   progress,
   errorMessage,
   autoConvert = false,
@@ -36,7 +33,6 @@ export function ScanProgress({
   onBackToSettings,
 }: ScanProgressProps) {
   const { t } = useI18n();
-  const headingId = useId();
   const progressLabelId = useId();
 
   const isError = errorMessage !== null;
@@ -47,8 +43,6 @@ export function ScanProgress({
       : null;
   const isIndeterminate = !isError && (progress === null || percent === 0);
 
-  const backendShort = t(`imageStudio.backendShort.${backend}`);
-
   if (isError) {
     return (
       <section className="mx-auto max-w-2xl space-y-5 rounded-2xl border border-status-danger/40 bg-surface p-6">
@@ -58,7 +52,8 @@ export function ScanProgress({
           </span>
           <div className="min-w-0 flex-1 text-start">
             <h1
-              id={headingId}
+              id="main-heading"
+              tabIndex={-1}
               className="text-lg font-bold tracking-tight text-primary"
             >
               {t('videoScan.errorHeading')}
@@ -99,7 +94,8 @@ export function ScanProgress({
           </span>
           <div className="min-w-0 text-start">
             <h1
-              id={headingId}
+              id="main-heading"
+              tabIndex={-1}
               className="text-lg font-bold tracking-tight text-primary"
             >
               {isDownloading
@@ -108,9 +104,6 @@ export function ScanProgress({
             </h1>
             <p className="mt-0.5 truncate text-xs text-muted">
               {videoFile.name}
-              {videoFile.width && videoFile.height
-                ? ` · ${videoFile.width}×${videoFile.height}`
-                : ''}
               {videoFile.durationSec !== null
                 ? ` · ${formatDuration(videoFile.durationSec)}`
                 : ''}
@@ -122,16 +115,11 @@ export function ScanProgress({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {autoConvert && (
-            <span className="inline-flex items-center rounded-full border border-accent/40 bg-accent-soft/40 px-2.5 py-1 text-xs font-semibold text-accent">
-              {t('videoScan.autoConvertBadge')}
-            </span>
-          )}
-          <span className="inline-flex items-center rounded-full border border-border-strong bg-elevated px-2.5 py-1 text-xs font-semibold text-accent">
-            {backendShort}
+        {autoConvert && (
+          <span className="inline-flex shrink-0 items-center rounded-full border border-accent/40 bg-accent-soft/40 px-2.5 py-1 text-xs font-semibold text-accent">
+            {t('videoScan.autoConvertBadge')}
           </span>
-        </div>
+        )}
       </div>
 
       <div className="space-y-2">
@@ -153,6 +141,14 @@ export function ScanProgress({
           aria-labelledby={progressLabelId}
         />
 
+        {progress?.etaSec !== undefined && (
+          <p className="text-end text-xs text-muted tabular-nums">
+            {t('videoScan.etaRemaining', {
+              time: formatDuration(progress.etaSec),
+            })}
+          </p>
+        )}
+
         <div
           role="status"
           aria-live="polite"
@@ -164,52 +160,6 @@ export function ScanProgress({
           {isIndeterminate ? '' : t('videoScan.percentLabel', { percent: percent ?? 0 })}
         </div>
       </div>
-
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border border-border-subtle bg-elevated p-3 text-start">
-          <dt className="text-[11px] font-medium text-muted">
-            {t('videoScan.framesLabel')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-            {progress?.processedFrames !== undefined
-              ? progress.totalFrames !== undefined
-                ? `${progress.processedFrames} / ${progress.totalFrames}`
-                : String(progress.processedFrames)
-              : '—'}
-          </dd>
-        </div>
-
-        <div className="rounded-xl border border-border-subtle bg-elevated p-3 text-start">
-          <dt className="text-[11px] font-medium text-muted">
-            {t('videoScan.fpsLabel')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-            {progress?.fps !== undefined
-              ? t('videoScan.fpsValue', { fps: progress.fps })
-              : '—'}
-          </dd>
-        </div>
-
-        <div className="rounded-xl border border-border-subtle bg-elevated p-3 text-start">
-          <dt className="text-[11px] font-medium text-muted">
-            {t('videoScan.etaLabel')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-            {progress?.etaSec !== undefined
-              ? formatDuration(progress.etaSec)
-              : t('videoScan.etaCalculating')}
-          </dd>
-        </div>
-
-        <div className="rounded-xl border border-border-subtle bg-elevated p-3 text-start">
-          <dt className="text-[11px] font-medium text-muted">
-            {t('videoScan.backendLabel')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold text-accent">
-            {backendShort}
-          </dd>
-        </div>
-      </dl>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-4">
         <p className="text-xs text-muted">{t('videoScan.privacyHint')}</p>

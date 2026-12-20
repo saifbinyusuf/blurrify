@@ -48,3 +48,36 @@ export function computePreviewDimensions(
     height: Math.max(16, Math.round(safeH * scale)),
   };
 }
+
+const REGION_LABEL_MAP: Record<string, string> = {
+  AWRAH_HAIR: 'Hair',
+  AWRAH_ARMS: 'Arms',
+  AWRAH_LEGS: 'Legs',
+  AWRAH_FACE: 'Face',
+  FACE_FEMALE: 'Face (Female)',
+  FACE_MALE: 'Face (Male)',
+  FEMALE_BREAST_EXPOSED: 'Exposed chest (female)',
+  FEMALE_BREAST_COVERED: 'Covered chest (female)',
+  FEMALE_GENITALIA_EXPOSED: 'Exposed lower area',
+  FEMALE_GENITALIA_COVERED: 'Covered lower area',
+  MALE_GENITALIA_EXPOSED: 'Exposed lower area (male)',
+  MALE_BREAST_EXPOSED: 'Exposed chest (male)',
+  BUTTOCKS_EXPOSED: 'Exposed rear',
+  BUTTOCKS_COVERED: 'Covered rear',
+  ANUS_EXPOSED: 'Exposed lower area',
+  ANUS_COVERED: 'Covered lower area',
+  BELLY_EXPOSED: 'Exposed stomach',
+  BELLY_COVERED: 'Covered stomach',
+  ARMPITS_EXPOSED: 'Exposed underarms',
+  ARMPITS_COVERED: 'Covered underarms',
+  FEET_EXPOSED: 'Exposed feet',
+  FEET_COVERED: 'Covered feet',
+};
+
+export function formatRegionLabel(rawLabel: string): string {
+  const mapped = REGION_LABEL_MAP[rawLabel];
+  if (mapped) return mapped;
+  const cleaned = rawLabel.toLowerCase().replace(/_/g, ' ').trim();
+  if (!cleaned) return 'Area';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}

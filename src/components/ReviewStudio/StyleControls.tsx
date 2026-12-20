@@ -1,12 +1,12 @@
 import { useId } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, RotateCcw } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { NUDENET_CONFIGURABLE_CLASSES } from '../../ml/detectors/nudenet';
 import {
   SEGFORMER_AWRAH_CLASSES,
   type SegFormerAwrahLabel,
 } from '../../ml/detectors/segformerClothes';
-import { sliderStyle } from '../../render/reviewHelpers';
+import { formatRegionLabel, sliderStyle } from '../../render/reviewHelpers';
 import type {
   BlurRenderConfig,
   BlurStyle,
@@ -19,6 +19,7 @@ interface StyleControlsProps {
   renderConfig: BlurRenderConfig;
   onChange: (next: BlurRenderConfig) => void;
   showTemporalPadding?: boolean;
+  onResetDefaults?: () => void;
 }
 
 export function StyleControls({
@@ -26,6 +27,7 @@ export function StyleControls({
   renderConfig,
   onChange,
   showTemporalPadding = true,
+  onResetDefaults,
 }: StyleControlsProps) {
   const { t } = useI18n();
   const baseId = useId();
@@ -48,13 +50,20 @@ export function StyleControls({
 
   return (
     <div className="space-y-4 rounded-2xl border border-border-strong bg-surface p-4 text-start">
-      <div>
+      <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-primary">
           {t('imageStudio.styleSectionTitle')}
         </h2>
-        <p className="text-[11px] text-muted">
-          {t('imageStudio.styleSectionHint')}
-        </p>
+        {onResetDefaults && (
+          <button
+            type="button"
+            onClick={onResetDefaults}
+            className="inline-flex min-h-7 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-secondary transition-colors hover:bg-elevated hover:text-accent"
+          >
+            <RotateCcw className="size-3" aria-hidden="true" />
+            <span>{t('config.resetDefaults')}</span>
+          </button>
+        )}
       </div>
 
       {/* Blur Style */}
@@ -149,43 +158,6 @@ export function StyleControls({
           className="blurrify-slider"
         />
       </div>
-
-      {/* Temporal Lead/Lag Padding */}
-      {showTemporalPadding && (
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-xs">
-            <label
-              htmlFor={`${baseId}-temporal`}
-              className="font-semibold text-secondary"
-            >
-              {t('reviewStudio.temporalPaddingLabel')}
-            </label>
-            <span className="font-medium text-primary tabular-nums">
-              {t('reviewStudio.temporalPaddingValue', {
-                sec: renderConfig.temporalPaddingSec.toFixed(2),
-              })}
-            </span>
-          </div>
-          <p id={temporalHintId} className="text-[11px] text-muted">
-            {t('reviewStudio.temporalPaddingHint')}
-          </p>
-          <input
-            id={`${baseId}-temporal`}
-            type="range"
-            min={0}
-            max={1}
-            step={0.05}
-            value={renderConfig.temporalPaddingSec}
-            aria-describedby={temporalHintId}
-            aria-valuetext={`plus or minus ${renderConfig.temporalPaddingSec.toFixed(2)} seconds`}
-            style={sliderStyle(renderConfig.temporalPaddingSec, 0, 1)}
-            onChange={(e) =>
-              update('temporalPaddingSec', Number(e.target.value))
-            }
-            className="blurrify-slider"
-          />
-        </div>
-      )}
 
       {/* Strictness toggle for Women / Men */}
       {(preset === 'women' || preset === 'men') && (
@@ -296,6 +268,42 @@ export function StyleControls({
         </summary>
 
         <div className="mt-3 space-y-3 pt-1">
+          {showTemporalPadding && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <label
+                  htmlFor={`${baseId}-temporal`}
+                  className="font-medium text-secondary"
+                >
+                  {t('reviewStudio.temporalPaddingLabel')}
+                </label>
+                <span className="font-medium text-primary tabular-nums">
+                  {t('reviewStudio.temporalPaddingValue', {
+                    sec: renderConfig.temporalPaddingSec.toFixed(2),
+                  })}
+                </span>
+              </div>
+              <p id={temporalHintId} className="text-[11px] text-muted">
+                {t('reviewStudio.temporalPaddingHint')}
+              </p>
+              <input
+                id={`${baseId}-temporal`}
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={renderConfig.temporalPaddingSec}
+                aria-describedby={temporalHintId}
+                aria-valuetext={`plus or minus ${renderConfig.temporalPaddingSec.toFixed(2)} seconds`}
+                style={sliderStyle(renderConfig.temporalPaddingSec, 0, 1)}
+                onChange={(e) =>
+                  update('temporalPaddingSec', Number(e.target.value))
+                }
+                className="blurrify-slider"
+              />
+            </div>
+          )}
+
           <div className="space-y-1">
             <div className="flex items-center justify-between text-xs">
               <label
@@ -347,7 +355,7 @@ export function StyleControls({
                         }
                         className="size-3.5 rounded"
                       />
-                      <code>{cls}</code>
+                      <span>{formatRegionLabel(cls)}</span>
                     </label>
                   );
                 })}

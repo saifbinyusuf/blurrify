@@ -1,28 +1,37 @@
-import type { CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import {
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ExternalLink,
-  ShieldCheck,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { BRAND } from '../config/brand';
 import {
-  BROWSER_SUPPORT_TABLE,
   findSeoRoute,
-  getToolRoutes,
   type SeoRoute,
   type SpecTable,
 } from '../seo/routes';
+import { LinkedText } from './LinkedText';
 import { RouteLink } from './RouteLink';
+import { WorkflowGuideModal } from './WorkflowGuideModal';
 
 interface SeoContentSectionsProps {
   route: SeoRoute;
   onNavigate: (path: string) => void;
+  onSelectWorkflow?: (targetRoute: SeoRoute) => void;
 }
 
-function ResponsiveSpecTable({ table }: { table: SpecTable }) {
+export function ResponsiveSpecTable({
+  table,
+  idPrefix,
+}: {
+  table: SpecTable;
+  idPrefix?: string;
+}) {
+  const captionId = `${idPrefix ? `${idPrefix}-` : ''}${table.id}-caption`;
   const colVars: Record<string, string> = {};
   table.headers.forEach((header, index) => {
     if (index > 0) {
@@ -34,16 +43,16 @@ function ResponsiveSpecTable({ table }: { table: SpecTable }) {
     <div
       tabIndex={0}
       role="region"
-      aria-labelledby={`${table.id}-caption`}
+      aria-labelledby={captionId}
       className="blurrify-table-wrap"
     >
       <table className="blurrify-table" style={colVars as CSSProperties}>
-        <caption id={`${table.id}-caption`}>{table.caption}</caption>
+        <caption id={captionId}>{table.caption}</caption>
         <thead>
           <tr>
             {table.headers.map((header) => (
               <th key={header} scope="col">
-                {header}
+                <LinkedText text={header} />
               </th>
             ))}
           </tr>
@@ -53,7 +62,9 @@ function ResponsiveSpecTable({ table }: { table: SpecTable }) {
             <tr key={row.label}>
               <th scope="row">{row.label}</th>
               {row.values.map((cell, idx) => (
-                <td key={`${row.label}-${idx}`}>{cell}</td>
+                <td key={`${row.label}-${idx}`}>
+                  <LinkedText text={cell} />
+                </td>
               ))}
             </tr>
           ))}
@@ -101,11 +112,18 @@ export function BreadcrumbNav({
 export function SeoContentSections({
   route,
   onNavigate,
+  onSelectWorkflow,
 }: SeoContentSectionsProps) {
-  const toolRoutes = getToolRoutes();
+  const [activeModalRoute, setActiveModalRoute] = useState<SeoRoute | null>(
+    null,
+  );
+
   const relatedRoutes = route.relatedPaths
     .map((path) => findSeoRoute(path))
-    .filter((item, idx, arr) => arr.findIndex((x) => x.path === item.path) === idx);
+    .filter(
+      (item, idx, arr) =>
+        arr.findIndex((x) => x.path === item.path) === idx,
+    );
 
   return (
     <div className="blurrify-below-fold space-y-12 border-t border-border-subtle pt-10">
@@ -117,13 +135,9 @@ export function SeoContentSections({
             className="text-xl font-bold tracking-tight text-primary sm:text-2xl"
           >
             {route.kind === 'home'
-              ? 'How local AI video & photo blurring works in 3 steps'
-              : 'Key local capabilities'}
+              ? 'How it works'
+              : 'Key features'}
           </h2>
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-status-ok">
-            <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
-            <span>0 bytes uploaded · Runs in Web Workers</span>
-          </span>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -133,61 +147,15 @@ export function SeoContentSections({
               className="rounded-xl border border-border-subtle bg-surface p-5"
             >
               <h3 className="text-sm font-semibold text-primary">
-                {item.title}
+                <LinkedText text={item.title} />
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-secondary">
-                {item.detail}
+                <LinkedText text={item.detail} />
               </p>
             </article>
           ))}
         </div>
       </section>
-
-      {/* Dedicated preset tool cards on Home to pass internal link equity */}
-      {route.kind === 'home' && (
-        <section aria-labelledby="dedicated-tools-heading" className="space-y-4">
-          <div className="space-y-1">
-            <h2
-              id="dedicated-tools-heading"
-              className="text-xl font-bold tracking-tight text-primary sm:text-2xl"
-            >
-              Dedicated offline blur workflows
-            </h2>
-            <p className="text-sm text-secondary">
-              Jump directly to a pre-configured studio view for faces, full-body
-              modesty masking, pixel-level awrah layers, or batch photo
-              anonymization.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {toolRoutes.map((tool) => (
-              <RouteLink
-                key={tool.path}
-                to={tool.path}
-                onNavigate={onNavigate}
-                className="group flex flex-col justify-between rounded-xl border border-border-strong bg-surface p-4 transition-colors hover:border-accent"
-              >
-                <div>
-                  <h3 className="text-sm font-semibold text-primary group-hover:text-accent">
-                    {tool.breadcrumbLabel}
-                  </h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-secondary">
-                    {tool.description}
-                  </p>
-                </div>
-                <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-accent">
-                  <span>Open preset</span>
-                  <ArrowRight
-                    className="size-3.5 transition-transform group-hover:translate-x-0.5"
-                    aria-hidden="true"
-                  />
-                </span>
-              </RouteLink>
-            ))}
-          </div>
-        </section>
-      )}
 
       {/* Quick launch CTA on Guide routes */}
       {route.kind === 'guide' && (
@@ -203,8 +171,8 @@ export function SeoContentSections({
               Ready to blur a video or photo batch locally?
             </h2>
             <p className="text-sm text-secondary">
-              Open the studio with zero signup, zero uploads, and instant
-              WebGPU/WASM processing right in this browser tab.
+              Private, on-device processing right in your browser — no signup, no
+              uploads.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -240,10 +208,10 @@ export function SeoContentSections({
                 id={section.id}
                 className="text-lg font-bold tracking-tight text-primary sm:text-xl"
               >
-                {section.heading}
+                <LinkedText text={section.heading} />
               </h2>
               <p className="text-sm leading-relaxed text-secondary sm:text-[15px]">
-                {section.summary}
+                <LinkedText text={section.summary} />
               </p>
               {section.bullets && section.bullets.length > 0 && (
                 <ul className="mt-3 space-y-2 pt-1">
@@ -256,7 +224,9 @@ export function SeoContentSections({
                         className="mt-0.5 size-4 shrink-0 text-accent"
                         aria-hidden="true"
                       />
-                      <span>{bullet}</span>
+                      <span>
+                        <LinkedText text={bullet} />
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -282,29 +252,6 @@ export function SeoContentSections({
         </section>
       )}
 
-      {/* Home also exposes the Browser & Format Compatibility Matrix */}
-      {route.kind === 'home' && (
-        <section
-          aria-labelledby="home-browser-matrix-heading"
-          className="space-y-3"
-        >
-          <h2
-            id="home-browser-matrix-heading"
-            className="text-xl font-bold tracking-tight text-primary sm:text-2xl"
-          >
-            Supported browsers, formats &amp; local acceleration
-          </h2>
-          <p className="text-sm leading-relaxed text-secondary">
-            blurrify runs locally on modern desktop and mobile browsers using
-            WebGPU (FP16/Q4F16 where supported), Multi-Threaded WASM SIMD, and
-            native WebCodecs for H.264 MP4 / VP9 WebM video export. Image batch
-            blurring (.JPG, .PNG, .WebP to .ZIP) works across all modern
-            browsers.
-          </p>
-          <ResponsiveSpecTable table={BROWSER_SUPPORT_TABLE} />
-        </section>
-      )}
-
       {/* Accessible native <details> FAQ Accordion (no headings inside <summary>) */}
       {route.faqs.length > 0 && (
         <section aria-labelledby="faq-heading" className="space-y-4">
@@ -325,10 +272,14 @@ export function SeoContentSections({
                     className="details-chevron text-accent"
                     aria-hidden="true"
                   />
-                  <span>{faq.question}</span>
+                  <span>
+                    <LinkedText text={faq.question} />
+                  </span>
                 </summary>
                 <div className="border-t border-border-subtle px-4 py-3.5 text-sm leading-relaxed text-secondary">
-                  <p>{faq.answer}</p>
+                  <p>
+                    <LinkedText text={faq.answer} />
+                  </p>
                 </div>
               </details>
             ))}
@@ -348,14 +299,35 @@ export function SeoContentSections({
           <ul className="flex flex-wrap gap-2">
             {relatedRoutes.map((rel) => (
               <li key={rel.path}>
-                <RouteLink
-                  to={rel.path}
-                  onNavigate={onNavigate}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:border-accent hover:text-accent"
-                >
-                  <span>{rel.breadcrumbLabel}</span>
-                  <ArrowRight className="size-3.5" aria-hidden="true" />
-                </RouteLink>
+                {rel.path === '/' ? (
+                  <RouteLink
+                    to="/"
+                    onNavigate={onNavigate}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:border-accent hover:text-accent"
+                  >
+                    <span>Open Blur Studio</span>
+                    <ArrowRight className="size-3.5" aria-hidden="true" />
+                  </RouteLink>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setActiveModalRoute(rel)}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:border-accent hover:text-accent"
+                  >
+                    {rel.kind === 'tool' ? (
+                      <SlidersHorizontal
+                        className="size-3.5 shrink-0 text-accent"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <BookOpen
+                        className="size-3.5 shrink-0 text-accent"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{rel.breadcrumbLabel}</span>
+                  </button>
+                )}
               </li>
             ))}
             <li>
@@ -372,6 +344,23 @@ export function SeoContentSections({
           </ul>
         </nav>
       )}
+
+      <WorkflowGuideModal
+        route={activeModalRoute}
+        onClose={() => setActiveModalRoute(null)}
+        onUseWorkflow={(target) => {
+          setActiveModalRoute(null);
+          if (onSelectWorkflow) {
+            onSelectWorkflow(target);
+          } else {
+            onNavigate(target.path);
+          }
+        }}
+        onOpenFullPage={(path) => {
+          setActiveModalRoute(null);
+          onNavigate(path);
+        }}
+      />
     </div>
   );
 }

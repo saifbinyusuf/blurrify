@@ -1,6 +1,5 @@
 import { useId } from 'react';
-import { EyeOff, Shield, UserCheck, Users } from 'lucide-react';
-import { estimateDownloadBytes, formatBytes } from '../config/models';
+import { Check, EyeOff, RotateCcw, Shield, UserCheck, Users } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type {
   BlurStyle,
@@ -16,6 +15,9 @@ interface PresetConfiguratorProps {
   onChange: (next: SessionConfig) => void;
   mode: 'landing' | 'configure';
   mediaKind?: MediaKind;
+  show720pRecommended?: boolean;
+  onResetDefaults?: () => void;
+  onPresetSelect?: (preset: PresetMode) => void;
 }
 
 const PRESET_OPTIONS: ReadonlyArray<{
@@ -33,6 +35,9 @@ export function PresetConfigurator({
   onChange,
   mode,
   mediaKind,
+  show720pRecommended = false,
+  onResetDefaults,
+  onPresetSelect,
 }: PresetConfiguratorProps) {
   const { t } = useI18n();
   const baseId = useId();
@@ -47,15 +52,17 @@ export function PresetConfigurator({
   const showStrictness =
     config.preset === 'women' || config.preset === 'men';
 
-  const standardBytes = estimateDownloadBytes(config.preset, 'standard');
-  const highBytes = estimateDownloadBytes(config.preset, 'high');
-
   return (
     <div className="space-y-6">
       <fieldset className="space-y-3">
-        <legend className="text-sm font-semibold text-primary">
-          {t('presets.legend')}
-        </legend>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <legend className="text-sm font-semibold text-primary">
+            {t('presets.legend')}
+          </legend>
+          {mode === 'landing' && (
+            <p className="text-xs text-muted">{t('presets.landingHint')}</p>
+          )}
+        </div>
 
         <div
           className={`grid gap-3 ${
@@ -67,14 +74,20 @@ export function PresetConfigurator({
           {PRESET_OPTIONS.map(({ id, icon: Icon }) => {
             const selected = config.preset === id;
             const inputId = `${baseId}-preset-${id}`;
-            const estSize = formatBytes(
-              estimateDownloadBytes(id, config.tier),
-            );
 
             return (
               <label
                 key={id}
                 htmlFor={inputId}
+                onClick={(e) => {
+                  if (
+                    selected &&
+                    onPresetSelect &&
+                    (e.target as HTMLElement).tagName !== 'INPUT'
+                  ) {
+                    onPresetSelect(id);
+                  }
+                }}
                 className={`radio-pill relative flex cursor-pointer flex-col justify-between rounded-xl border p-4 text-start transition-colors ${
                   selected
                     ? 'border-accent bg-accent-soft/35 ring-1 ring-accent'
@@ -87,11 +100,14 @@ export function PresetConfigurator({
                   name={`${baseId}-preset`}
                   value={id}
                   checked={selected}
-                  onChange={() => update('preset', id)}
+                  onChange={() => {
+                    update('preset', id);
+                    onPresetSelect?.(id);
+                  }}
                   className="sr-radio"
                 />
                 <div>
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-start justify-between gap-2">
                     <span
                       className={`inline-flex size-8 items-center justify-center rounded-lg ${
                         selected
@@ -101,9 +117,12 @@ export function PresetConfigurator({
                     >
                       <Icon className="size-4" aria-hidden="true" />
                     </span>
-                    <span className="rounded-md bg-elevated px-2 py-0.5 text-[11px] font-medium text-muted">
-                      {t('presets.modelEstimate', { size: estSize })}
-                    </span>
+                    {mode === 'landing' && selected && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-contrast">
+                        <Check className="size-3" aria-hidden="true" />
+                        <span>{t('presets.selectedBadge')}</span>
+                      </span>
+                    )}
                   </div>
                   <p className="mt-3 text-sm font-semibold text-primary">
                     {t(`presets.${id}.title`)}
@@ -120,6 +139,18 @@ export function PresetConfigurator({
 
       {mode === 'configure' && (
         <div className="grid grid-cols-1 gap-4 rounded-xl border border-border-subtle bg-surface p-4 sm:grid-cols-2">
+          {onResetDefaults && (
+            <div className="flex justify-end sm:col-span-2">
+              <button
+                type="button"
+                onClick={onResetDefaults}
+                className="inline-flex min-h-7 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-secondary transition-colors hover:bg-elevated hover:text-accent"
+              >
+                <RotateCcw className="size-3" aria-hidden="true" />
+                <span>{t('config.resetDefaults')}</span>
+              </button>
+            </div>
+          )}
           {showStrictness && (
             <fieldset className="space-y-2">
               <legend className="text-xs font-semibold tracking-wide text-secondary uppercase">
@@ -188,12 +219,12 @@ export function PresetConfigurator({
                   {
                     value: 'standard',
                     label: t('config.tierStandard'),
-                    hint: `${t('config.tierStandardHint')} (~${formatBytes(standardBytes)})`,
+                    hint: t('config.tierStandardHint'),
                   },
                   {
                     value: 'high',
                     label: t('config.tierHigh'),
-                    hint: `${t('config.tierHighHint')} (~${formatBytes(highBytes)})`,
+                    hint: t('config.tierHighHint'),
                   },
                 ] satisfies ReadonlyArray<{
                   value: QualityTier;
@@ -321,7 +352,11 @@ export function PresetConfigurator({
             </fieldset>
           )}
 
-          <div className="sm:col-span-2">
+          <div
+            className={`grid grid-cols-1 gap-3 sm:col-span-2 ${
+              mediaKind === 'video' ? 'sm:grid-cols-2' : ''
+            }`}
+          >
             <label
               htmlFor={`${baseId}-autoconvert`}
               className="flex cursor-pointer items-start gap-3 rounded-lg border border-border-subtle bg-elevated p-3"
@@ -342,6 +377,34 @@ export function PresetConfigurator({
                 </span>
               </span>
             </label>
+
+            {mediaKind === 'video' && (
+              <label
+                htmlFor={`${baseId}-720p`}
+                className="flex cursor-pointer items-start gap-3 rounded-lg border border-border-subtle bg-elevated p-3"
+              >
+                <input
+                  id={`${baseId}-720p`}
+                  type="checkbox"
+                  checked={config.downscale720p}
+                  onChange={(e) => update('downscale720p', e.target.checked)}
+                  className="mt-0.5 size-4 shrink-0 rounded"
+                />
+                <span>
+                  <span className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-primary">
+                    <span>{t('config.mobile720pLabel')}</span>
+                    {show720pRecommended && (
+                      <span className="rounded-full bg-accent-soft/60 px-2 py-0.5 text-[10px] font-semibold text-accent">
+                        {t('config.recommendedBadge')}
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted">
+                    {t('config.mobile720pHint')}
+                  </span>
+                </span>
+              </label>
+            )}
           </div>
         </div>
       )}

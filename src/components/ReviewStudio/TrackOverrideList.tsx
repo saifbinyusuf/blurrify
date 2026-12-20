@@ -6,7 +6,7 @@ import {
   isTrackActiveAtTimestamp,
 } from '../../ml/voting';
 import { shouldBlurTrack } from '../../render/filterTracks';
-import { formatSecCompact } from '../../render/reviewHelpers';
+import { formatRegionLabel, formatSecCompact } from '../../render/reviewHelpers';
 import type {
   BlurRenderConfig,
   ScanResult,
@@ -49,12 +49,21 @@ export function TrackOverrideList({
     return { blurredCount: blurred, hasOverrides: overridden };
   }, [scanResult.tracks, scanResult.preset, renderConfig]);
 
+  const sectionHeading =
+    scanResult.preset === 'all_faces'
+      ? t('videoScan.tracksTitleFaces')
+      : scanResult.preset === 'nsfw_awrah'
+        ? t('videoScan.tracksTitleRegions')
+        : t('videoScan.tracksTitle');
+  const showGenderPill =
+    scanResult.preset === 'women' || scanResult.preset === 'men';
+
   return (
     <div className="space-y-3 rounded-2xl border border-border-strong bg-surface p-4 text-start">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-primary">
-            {t('videoScan.tracksTitle')}
+            {sectionHeading}
           </h2>
           <p className="text-[11px] text-muted tabular-nums">
             {t('reviewStudio.tracksSummary', {
@@ -82,8 +91,7 @@ export function TrackOverrideList({
         </p>
       ) : (
         <ul className="max-h-[28rem] space-y-2.5 overflow-y-auto pe-1">
-          {scanResult.tracks.map((track) => {
-            const hasMask = track.keyframes.some((kf) => Boolean(kf.mask));
+          {scanResult.tracks.map((track, index) => {
             const willBlur = shouldBlurTrack(
               track,
               scanResult.preset,
@@ -117,12 +125,6 @@ export function TrackOverrideList({
               scanResult.durationSec,
             );
 
-            const kindLabel =
-              track.kind === 'person'
-                ? t('imageStudio.kindPerson')
-                : track.kind === 'face'
-                  ? t('imageStudio.kindFace')
-                  : t('imageStudio.kindAwrah');
             const genderLabel =
               track.consensusGender === 'female'
                 ? t('imageStudio.genderFemale')
@@ -130,6 +132,11 @@ export function TrackOverrideList({
                   ? t('imageStudio.genderMale')
                   : t('imageStudio.genderUnknown');
             const regionLabel = track.keyframes[0]?.regionLabel;
+            const displayName = regionLabel
+              ? formatRegionLabel(regionLabel)
+              : track.kind === 'face'
+                ? t('reviewStudio.faceNumbered', { index: index + 1 })
+                : t('reviewStudio.personNumbered', { index: index + 1 });
             const jumpTargetSec = track.keyframes[0]?.timestampSec ?? track.startSec;
 
             return (
@@ -138,7 +145,11 @@ export function TrackOverrideList({
                 onMouseEnter={() => onHoverTrack(track.trackId)}
                 onMouseLeave={() => onHoverTrack(null)}
                 onFocus={() => onHoverTrack(track.trackId)}
-                onBlur={() => onHoverTrack(null)}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    onHoverTrack(null);
+                  }
+                }}
                 className={`space-y-2 rounded-xl border p-2.5 transition-colors ${
                   isHovered
                     ? 'border-accent bg-accent-soft/20'
@@ -151,7 +162,7 @@ export function TrackOverrideList({
                   type="button"
                   onClick={() => onSeekToTrack(jumpTargetSec)}
                   aria-label={t('reviewStudio.jumpToTrackAria', {
-                    trackId: track.trackId,
+                    name: displayName,
                     time: formatSecCompact(jumpTargetSec),
                   })}
                   className="flex w-full items-start gap-2.5 rounded-lg text-start transition-opacity hover:opacity-90"
@@ -174,10 +185,7 @@ export function TrackOverrideList({
                     <span className="flex flex-wrap items-center justify-between gap-1">
                       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <span className="text-xs font-bold text-primary">
-                          {track.trackId}
-                        </span>
-                        <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-secondary">
-                          {regionLabel ?? kindLabel}
+                          {displayName}
                         </span>
                         {isActive && (
                           <span className="rounded-full bg-accent px-1.5 py-0.5 text-[9px] font-semibold text-accent-contrast">
@@ -198,41 +206,26 @@ export function TrackOverrideList({
                       </span>
                     </span>
 
-                    <span className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 font-semibold ${
-                          track.consensusGender === 'female'
-                            ? 'bg-accent-soft/50 text-accent'
-                            : track.consensusGender === 'male'
-                              ? 'bg-surface text-secondary'
-                              : 'bg-status-warn-bg text-status-warn'
-                        }`}
-                      >
-                        {genderLabel}
-                        {track.genderConfidence > 0
-                          ? ` ${Math.round(track.genderConfidence * 100)}%`
-                          : ''}
-                      </span>
-                      {track.hijabDetected && (
-                        <span className="rounded-full bg-status-ok-bg px-1.5 py-0.5 text-[10px] font-semibold text-status-ok">
-                          {t('reviewStudio.hijabBadge')}
+                    {showGenderPill && (
+                      <span className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 font-semibold ${
+                            track.consensusGender === 'female'
+                              ? 'bg-accent-soft/50 text-accent'
+                              : track.consensusGender === 'male'
+                                ? 'bg-surface text-secondary'
+                                : 'bg-status-warn-bg text-status-warn'
+                          }`}
+                        >
+                          {genderLabel}
                         </span>
-                      )}
-                      <span className="text-muted">
-                        {hasMask
-                          ? t('videoScan.maskBadge')
-                          : t('videoScan.boxBadge')}
                       </span>
-                    </span>
+                    )}
 
                     <span className="block text-[10px] text-muted tabular-nums">
                       {t('videoScan.spanValue', {
                         start: formatSecCompact(padded.startSec),
                         end: formatSecCompact(padded.endSec),
-                      })}{' '}
-                      ·{' '}
-                      {t('videoScan.keyframesBadge', {
-                        count: track.keyframes.length,
                       })}
                     </span>
                   </span>
@@ -241,7 +234,7 @@ export function TrackOverrideList({
                 <fieldset className="grid grid-cols-3 gap-1">
                   <legend className="visually-hidden">
                     {t('reviewStudio.overrideLegendAria', {
-                      trackId: track.trackId,
+                      name: displayName,
                     })}
                   </legend>
                   {(

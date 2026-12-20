@@ -17,8 +17,6 @@ import {
   Loader2,
   Pause,
   Play,
-  SkipBack,
-  SkipForward,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -90,9 +88,6 @@ export function VideoPreviewCanvas({
     Math.max(0, scanResult.durationSec),
   );
   const [activeRegionCount, setActiveRegionCount] = useState(0);
-  const [activeRenderer, setActiveRenderer] = useState<'webgl2' | 'canvas2d'>(
-    'webgl2',
-  );
   const [hasRenderedFrame, setHasRenderedFrame] = useState(false);
   const [usesRvfc] = useState(() => {
     return (
@@ -138,7 +133,6 @@ export function VideoPreviewCanvas({
   );
 
   const effectiveDuration = Math.max(durationSec, scanResult.durationSec, 0.001);
-  const frameStepSec = 1 / Math.max(1, scanResult.fps || 30);
 
   const notifyTime = useCallback((timeSec: number, force = false) => {
     const now = performance.now();
@@ -179,14 +173,13 @@ export function VideoPreviewCanvas({
         video.videoHeight,
         1280,
       );
-      const renderer = compositorRef.current.render(
+      compositorRef.current.render(
         video,
         showOriginalRef.current ? [] : regions,
         renderConfigRef.current,
         dims,
       );
 
-      setActiveRenderer(renderer);
       setActiveRegionCount(showOriginalRef.current ? 0 : regions.length);
       setHasRenderedFrame(true);
     },
@@ -387,29 +380,8 @@ export function VideoPreviewCanvas({
     const video = videoRef.current;
     if (!video) return;
     if (!video.paused) video.pause();
+    const frameStepSec = 1 / Math.max(1, scanResult.fps || 30);
     seekTo(video.currentTime + direction * frameStepSec);
-  };
-
-  const handleJumpSceneCut = (direction: -1 | 1) => {
-    const cuts = scanResult.sceneCutTimestampsSec;
-    if (cuts.length === 0) return;
-    if (direction < 0) {
-      for (let i = cuts.length - 1; i >= 0; i -= 1) {
-        if (cuts[i] < currentTimeSec - 0.15) {
-          seekTo(cuts[i]);
-          return;
-        }
-      }
-      seekTo(0);
-    } else {
-      for (let i = 0; i < cuts.length; i += 1) {
-        if (cuts[i] > currentTimeSec + 0.15) {
-          seekTo(cuts[i]);
-          return;
-        }
-      }
-      seekTo(effectiveDuration);
-    }
   };
 
   const hoveredBox = useMemo(() => {
@@ -450,15 +422,7 @@ export function VideoPreviewCanvas({
           <p className="text-[11px] text-muted tabular-nums">
             {scanResult.width}×{scanResult.height}
             {' · '}
-            {Math.round(scanResult.fps)} fps
-            {' · '}
             {t('reviewStudio.activeRegionsCount', { count: activeRegionCount })}
-            {' · '}
-            {t('reviewStudio.rendererLabel', {
-              renderer: activeRenderer === 'webgl2' ? 'WebGL2' : 'Canvas 2D',
-            })}
-            {' · '}
-            {usesRvfc ? t('reviewStudio.syncRvfc') : t('reviewStudio.syncRaf')}
           </p>
         </div>
 
@@ -594,21 +558,6 @@ export function VideoPreviewCanvas({
                 );
               })}
 
-              {scanResult.sceneCutTimestampsSec.map((ts, idx) => {
-                const x = (ts / effectiveDuration) * density.bucketCount;
-                return (
-                  <line
-                    key={`${ts}-${idx}`}
-                    x1={x}
-                    y1={0}
-                    x2={x}
-                    y2={32}
-                    strokeWidth={0.45}
-                    style={{ stroke: 'var(--status-warn)' }}
-                  />
-                );
-              })}
-
               <line
                 x1={(playheadPct / 100) * density.bucketCount}
                 y1={0}
@@ -657,15 +606,6 @@ export function VideoPreviewCanvas({
                 />
                 <span>{t('reviewStudio.densityLegendUnblurred')}</span>
               </span>
-              {scanResult.sceneCutTimestampsSec.length > 0 && (
-                <span className="inline-flex items-center gap-1">
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-2.5 w-0.5 bg-status-warn"
-                  />
-                  <span>{t('reviewStudio.densityLegendCuts')}</span>
-                </span>
-              )}
             </div>
             <span className="font-medium text-secondary tabular-nums">
               {formatTimecode(currentTimeSec)} /{' '}
@@ -712,27 +652,6 @@ export function VideoPreviewCanvas({
             >
               <ChevronRight className="size-4" aria-hidden="true" />
             </button>
-
-            {scanResult.sceneCutTimestampsSec.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => handleJumpSceneCut(-1)}
-                  aria-label={t('reviewStudio.prevCut')}
-                  className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-border-strong bg-elevated text-secondary transition-colors hover:border-accent hover:text-primary"
-                >
-                  <SkipBack className="size-4" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleJumpSceneCut(1)}
-                  aria-label={t('reviewStudio.nextCut')}
-                  className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-border-strong bg-elevated text-secondary transition-colors hover:border-accent hover:text-primary"
-                >
-                  <SkipForward className="size-4" aria-hidden="true" />
-                </button>
-              </>
-            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

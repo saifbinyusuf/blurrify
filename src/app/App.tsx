@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Play } from 'lucide-react';
+import { ArrowLeft, Eye, Play, RefreshCw, UploadCloud } from 'lucide-react';
 import {
   bucketDuration,
   bucketRealtimeRatio,
@@ -9,23 +9,31 @@ import {
 import { BRAND } from '../config/brand';
 import { useI18n } from '../i18n';
 import { applyClientHead } from '../seo/head';
-import { getGuideRoutes, getToolRoutes } from '../seo/routes';
 import { useAppRoute } from '../seo/router';
+import type { SeoRoute } from '../seo/routes';
 import {
   detectBrowserCapabilities,
   shouldRecommend720pGuardrail,
 } from '../lib/capabilities';
 import { triggerBlobDownload } from '../lib/imageExport';
 import {
+  extractClipboardMediaFiles,
   extractMediaMetadata,
   validateDroppedFiles,
 } from '../lib/media';
-import { usePwa } from '../lib/usePwa';
 import {
-  buildVideoExportOptions,
-  createDefaultBlurRenderConfig,
-} from '../render/maskInterpolator';
-import { fetchModelManifest, getCacheStatus } from '../storage/modelCache';
+  DEFAULT_RENDER_PREFS,
+  DEFAULT_USER_PREFERENCES,
+  buildRenderConfigFromPreferences,
+  clearStoredPreferences,
+  getDefaultTierForDevice,
+  hasCustomPreferences,
+  persistPreferences,
+  readStoredPreferences,
+  type RenderStylePreferences,
+} from '../lib/preferences';
+import { usePwa } from '../lib/usePwa';
+import { buildVideoExportOptions } from '../render/maskInterpolator';
 import type {
   AppPhase,
   BlurRenderConfig,
@@ -33,7 +41,7 @@ import type {
   ExportOptions,
   LoadedMediaFile,
   MediaKind,
-  ModelCacheSummary,
+  PresetMode,
   SessionConfig,
   TrackOverride,
   VideoExportResult,
@@ -49,15 +57,19 @@ import {
 import { videoClient } from '../video/videoClient';
 import { CapabilitiesDialog } from '../components/CapabilitiesDialog';
 import { CompatibilityBanner } from '../components/CompatibilityBanner';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Dropzone } from '../components/Dropzone';
 import { ExportPanel } from '../components/ExportPanel';
+import { Footer } from '../components/Footer';
 import { Header } from '../components/Header';
-import { ImageBatchStudio } from '../components/ImageBatchStudio';
+import {
+  ImageBatchStudio,
+  type ImageWorkState,
+} from '../components/ImageBatchStudio';
 import { MediaSummaryCard } from '../components/MediaSummaryCard';
 import { ModelManagerDrawer } from '../components/ModelManagerDrawer';
 import { PresetConfigurator } from '../components/PresetConfigurator';
 import { ReviewStudio } from '../components/ReviewStudio';
-import { RouteLink } from '../components/RouteLink';
 import { ScanProgress } from '../components/ScanProgress';
 import {
   BreadcrumbNav,
@@ -66,12 +78,19 @@ import {
 
 const DEFAULT_CONFIG: SessionConfig = {
   preset: 'women',
-  tier: 'standard',
+  tier: 'high',
   strictness: 'balanced',
   blurStyle: 'gaussian',
   muteAudio: false,
   autoConvert: false,
   downscale720p: false,
+};
+
+const PRESET_TO_ROUTE_PATH: Record<PresetMode, string> = {
+  women: '/blur-women-in-video',
+  nsfw_awrah: '/blur-awrah-nsfw-video',
+  men: '/blur-men-in-video',
+  all_faces: '/blur-faces-in-video',
 };
 
 export interface AppProps {
@@ -113,8 +132,13 @@ export function App({ initialPath }: AppProps = {}) {
     return routedConfig.config;
   }, [phase, route.defaultPreset, route.path, routedConfig]);
 
+  const hasStoredPrefsRef = useRef(false);
+  const userChangedTierRef = useRef(false);
+  const userModifiedPrefsRef = useRef(false);
+
   const setConfig = useCallback(
     (updater: SessionConfig | ((prev: SessionConfig) => SessionConfig)) => {
+      userModifiedPrefsRef.current = true;
       setRoutedConfig((prev) => {
         const effectivePrev =
           phase === 'idle' &&
@@ -125,6 +149,9 @@ export function App({ initialPath }: AppProps = {}) {
             : prev.config;
         const next =
           typeof updater === 'function' ? updater(effectivePrev) : updater;
+        if (next.tier !== effectivePrev.tier) {
+          userChangedTierRef.current = true;
+        }
         const presetChanged = next.preset !== effectivePrev.preset;
         return {
           config: next,
@@ -136,13 +163,201 @@ export function App({ initialPath }: AppProps = {}) {
     },
     [phase, route.defaultPreset, route.path],
   );
+  const [renderPrefs, setRenderPrefs] =
+    useState<RenderStylePreferences>(DEFAULT_RENDER_PREFS);
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
+
   const [videoScanProgress, setVideoScanProgress] =
     useState<WorkerProgressEvent | null>(null);
   const [videoScanResult, setVideoScanResult] =
     useState<VideoScanResult | null>(null);
   const [videoScanError, setVideoScanError] = useState<string | null>(null);
   const [videoRenderConfig, setVideoRenderConfig] = useState<BlurRenderConfig>(
-    () => createDefaultBlurRenderConfig(DEFAULT_CONFIG),
+    () => buildRenderConfigFromPreferences(DEFAULT_CONFIG, DEFAULT_RENDER_PREFS),
+  );
+  const [imageWorkState, setImageWorkState] = useState<ImageWorkState>({
+    busy: false,
+    hasWork: false,
+    hasOverrides: false,
+  });
+  const [pendingGuard, setPendingGuard] = useState<{
+    action: () => void;
+    isProcessing: boolean;
+  } | null>(null);
+  const [isGlobalDragging, setIsGlobalDragging] = useState(false);
+  const dragDepthRef = useRef(0);
+
+  // Hydrate persisted user preferences after client mount (SSR-safe)
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      const stored = readStoredPreferences();
+      if (stored) {
+        hasStoredPrefsRef.current = true;
+        const nextRenderPrefs: RenderStylePreferences = {
+          intensity: stored.intensity,
+          maskPaddingPx: stored.maskPaddingPx,
+          temporalPaddingSec: stored.temporalPaddingSec,
+          blurFemaleFaceInNsfwMode: stored.blurFemaleFaceInNsfwMode,
+          nsfwExtraClasses: [...stored.nsfwExtraClasses],
+        };
+        const effectivePreset =
+          route.kind === 'tool' && route.defaultPreset
+            ? route.defaultPreset
+            : stored.preset;
+        const hydratedSession: SessionConfig = {
+          preset: effectivePreset,
+          strictness: stored.strictness,
+          tier: stored.tier,
+          blurStyle: stored.blurStyle,
+          muteAudio: stored.muteAudio,
+          autoConvert: stored.autoConvert,
+          downscale720p: false,
+        };
+        setRoutedConfig({
+          config: hydratedSession,
+          presetOverridePath: route.kind === 'home' ? route.path : null,
+        });
+        setRenderPrefs(nextRenderPrefs);
+        setVideoRenderConfig(
+          buildRenderConfigFromPreferences(hydratedSession, nextRenderPrefs),
+        );
+      }
+      setPrefsHydrated(true);
+    });
+    return () => {
+      active = false;
+    };
+    // Hydrate once on initial client mount only
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist user preferences only after hydration and explicit user modification
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    if (!hasStoredPrefsRef.current && !userModifiedPrefsRef.current) return;
+    persistPreferences({
+      preset: routedConfig.config.preset,
+      strictness: routedConfig.config.strictness,
+      tier: routedConfig.config.tier,
+      blurStyle: routedConfig.config.blurStyle,
+      muteAudio: routedConfig.config.muteAudio,
+      autoConvert: routedConfig.config.autoConvert,
+      ...renderPrefs,
+    });
+  }, [prefsHydrated, renderPrefs, routedConfig.config]);
+
+  const defaultTier = getDefaultTierForDevice(
+    capabilities?.isMobileOrLowRam ?? false,
+  );
+
+  const hasCustomPrefs = useMemo(
+    () =>
+      hasCustomPreferences(
+        {
+          preset: config.preset,
+          strictness: config.strictness,
+          tier: config.tier,
+          blurStyle: config.blurStyle,
+          muteAudio: config.muteAudio,
+          autoConvert: config.autoConvert,
+          ...renderPrefs,
+        },
+        defaultTier,
+      ),
+    [config, defaultTier, renderPrefs],
+  );
+
+  const handleResetPreferences = useCallback(() => {
+    clearStoredPreferences();
+    hasStoredPrefsRef.current = false;
+    userChangedTierRef.current = false;
+    userModifiedPrefsRef.current = false;
+    setRoutedConfig((prev) => ({
+      config: {
+        preset: DEFAULT_USER_PREFERENCES.preset,
+        strictness: DEFAULT_USER_PREFERENCES.strictness,
+        tier: defaultTier,
+        blurStyle: DEFAULT_USER_PREFERENCES.blurStyle,
+        muteAudio: DEFAULT_USER_PREFERENCES.muteAudio,
+        autoConvert: DEFAULT_USER_PREFERENCES.autoConvert,
+        downscale720p: prev.config.downscale720p,
+      },
+      presetOverridePath: route.path,
+    }));
+    setRenderPrefs(DEFAULT_RENDER_PREFS);
+    setVideoRenderConfig((prev) => ({
+      ...prev,
+      style: DEFAULT_USER_PREFERENCES.blurStyle,
+      strictness: DEFAULT_USER_PREFERENCES.strictness,
+      intensity: DEFAULT_RENDER_PREFS.intensity,
+      maskPaddingPx: DEFAULT_RENDER_PREFS.maskPaddingPx,
+      temporalPaddingSec: DEFAULT_RENDER_PREFS.temporalPaddingSec,
+      blurFemaleFaceInNsfwMode: DEFAULT_RENDER_PREFS.blurFemaleFaceInNsfwMode,
+      nsfwExtraClasses: [],
+    }));
+  }, [defaultTier, route.path]);
+
+  const handleLandingPresetSelect = useCallback(
+    (preset: PresetMode) => {
+      userModifiedPrefsRef.current = true;
+      setRoutedConfig((prev) => {
+        const effectivePrev =
+          phase === 'idle' &&
+          route.defaultPreset &&
+          prev.presetOverridePath !== route.path &&
+          prev.config.preset !== route.defaultPreset
+            ? { ...prev.config, preset: route.defaultPreset }
+            : prev.config;
+        return {
+          config: { ...effectivePrev, preset },
+          presetOverridePath: null,
+        };
+      });
+      navigate(PRESET_TO_ROUTE_PATH[preset], { scroll: false });
+    },
+    [navigate, phase, route.defaultPreset, route.path],
+  );
+
+  const handleSelectWorkflow = useCallback(
+    (targetRoute: SeoRoute) => {
+      if (targetRoute.defaultPreset) {
+        const preset = targetRoute.defaultPreset;
+        userModifiedPrefsRef.current = true;
+        setRoutedConfig((prev) => ({
+          config: { ...prev.config, preset },
+          presetOverridePath: null,
+        }));
+      }
+      navigate(targetRoute.path);
+    },
+    [navigate],
+  );
+
+  const handleUpdateRenderPrefs = useCallback((next: RenderStylePreferences) => {
+    userModifiedPrefsRef.current = true;
+    setRenderPrefs(next);
+  }, []);
+
+  const handleUpdateVideoRenderConfig = useCallback(
+    (next: BlurRenderConfig) => {
+      userModifiedPrefsRef.current = true;
+      setVideoRenderConfig(next);
+      setRenderPrefs({
+        intensity: next.intensity,
+        maskPaddingPx: next.maskPaddingPx,
+        temporalPaddingSec: next.temporalPaddingSec,
+        blurFemaleFaceInNsfwMode: next.blurFemaleFaceInNsfwMode,
+        nsfwExtraClasses: [...(next.nsfwExtraClasses ?? [])],
+      });
+      setConfig((prev) =>
+        prev.blurStyle === next.style && prev.strictness === next.strictness
+          ? prev
+          : { ...prev, blurStyle: next.style, strictness: next.strictness },
+      );
+    },
+    [setConfig],
   );
   const [pendingVideoExport, setPendingVideoExport] = useState<{
     options: ExportOptions;
@@ -164,51 +379,6 @@ export function App({ initialPath }: AppProps = {}) {
 
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
-  const [cachedModelsSummary, setCachedModelsSummary] = useState<{
-    cached: number;
-    total: number;
-  } | null>(null);
-
-  const refreshModelCacheSummary = useCallback(async () => {
-    try {
-      const manifest = await fetchModelManifest().catch(() => undefined);
-      const summary = await getCacheStatus(manifest);
-      setCachedModelsSummary({
-        cached: summary.cachedCount,
-        total: summary.totalCount,
-      });
-    } catch {
-      // Ignore cache API probe failures
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    void fetchModelManifest()
-      .catch(() => undefined)
-      .then((manifest) => getCacheStatus(manifest))
-      .then((summary) => {
-        if (active) {
-          setCachedModelsSummary({
-            cached: summary.cachedCount,
-            total: summary.totalCount,
-          });
-        }
-      })
-      .catch(() => {
-        // Ignore cache API probe failures
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleModelCacheChange = useCallback((summary: ModelCacheSummary) => {
-    setCachedModelsSummary({
-      cached: summary.cachedCount,
-      total: summary.totalCount,
-    });
-  }, []);
 
   const revokeExportPreviewUrl = useCallback(() => {
     if (videoExportPreviewUrlRef.current) {
@@ -251,7 +421,18 @@ export function App({ initialPath }: AppProps = {}) {
   useEffect(() => {
     let active = true;
     void detectBrowserCapabilities().then((caps) => {
-      if (active) setCapabilities(caps);
+      if (!active) return;
+      setCapabilities(caps);
+      if (
+        caps.isMobileOrLowRam &&
+        !hasStoredPrefsRef.current &&
+        !userChangedTierRef.current
+      ) {
+        setRoutedConfig((prev) => ({
+          ...prev,
+          config: { ...prev.config, tier: 'standard' },
+        }));
+      }
     });
     return () => {
       active = false;
@@ -309,6 +490,7 @@ export function App({ initialPath }: AppProps = {}) {
     setVideoScanResult(null);
     setVideoScanError(null);
     setPendingVideoExport(null);
+    setImageWorkState({ busy: false, hasWork: false, hasOverrides: false });
   }, [clearVideoExportState, revokeAllMedia]);
 
   const runVideoExport = useCallback(
@@ -432,7 +614,10 @@ export function App({ initialPath }: AppProps = {}) {
     setVideoScanResult(null);
     setVideoScanProgress(null);
     setPendingVideoExport(null);
-    const initialRenderConfig = createDefaultBlurRenderConfig(config);
+    const initialRenderConfig = buildRenderConfigFromPreferences(
+      config,
+      renderPrefs,
+    );
     setVideoRenderConfig(initialRenderConfig);
     setPhase('scanning');
 
@@ -458,7 +643,6 @@ export function App({ initialPath }: AppProps = {}) {
       if (controller.signal.aborted) return;
 
       setVideoScanResult(result);
-      void refreshModelCacheSummary();
 
       for (const m of result.modelsLoaded) {
         trackEvent('model_loaded', {
@@ -525,7 +709,7 @@ export function App({ initialPath }: AppProps = {}) {
     config,
     mediaFiles,
     mediaKind,
-    refreshModelCacheSummary,
+    renderPrefs,
     runVideoExport,
   ]);
 
@@ -772,7 +956,181 @@ export function App({ initialPath }: AppProps = {}) {
 
   const videoDecoderUnavailable =
     mediaKind === 'video' && capabilities !== null && !capabilities.videoDecoder;
-  const activeBackend = capabilities?.recommendedBackend ?? 'wasm_st';
+  const videoSupported = capabilities?.videoSupported ?? true;
+  const show720pRecommended =
+    mediaKind === 'video' && mediaFiles[0]
+      ? shouldRecommend720pGuardrail({
+          width: mediaFiles[0].width,
+          height: mediaFiles[0].height,
+          durationSec: mediaFiles[0].durationSec,
+          isMobileOrLowRam: capabilities?.isMobileOrLowRam ?? false,
+        })
+      : false;
+
+  const canResumeVideoReview =
+    mediaKind === 'video' &&
+    videoScanResult !== null &&
+    videoScanResult.scanResult.preset === config.preset &&
+    videoScanResult.scanResult.tier === config.tier;
+
+  const handleResumeVideoReview = useCallback(() => {
+    setVideoRenderConfig((prev) => ({
+      ...prev,
+      style: config.blurStyle,
+      strictness: config.strictness,
+    }));
+    setPhase('reviewing');
+  }, [config.blurStyle, config.strictness]);
+
+  // Accidental data-loss guards & beforeunload protection
+  const isProcessing =
+    phase === 'downloading_models' ||
+    phase === 'scanning' ||
+    phase === 'exporting' ||
+    (phase === 'reviewing' && mediaKind === 'image' && imageWorkState.busy);
+  const hasVideoOverrides = Boolean(
+    videoScanResult?.scanResult.tracks.some((tr) => tr.override !== 'auto'),
+  );
+  const hasActiveWork =
+    isProcessing ||
+    (mediaKind === 'video' && videoScanResult !== null && phase !== 'done') ||
+    (phase === 'reviewing' && mediaKind === 'image' && imageWorkState.hasWork);
+  const shouldWarnBeforeUnload =
+    isProcessing ||
+    (mediaKind === 'video' && phase !== 'done' && hasVideoOverrides) ||
+    (phase === 'reviewing' &&
+      mediaKind === 'image' &&
+      imageWorkState.hasOverrides);
+
+  useEffect(() => {
+    if (!shouldWarnBeforeUnload) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [shouldWarnBeforeUnload]);
+
+  const requestGuardedAction = useCallback(
+    (action: () => void) => {
+      if (hasActiveWork) {
+        setPendingGuard({ action, isProcessing });
+      } else {
+        action();
+      }
+    },
+    [hasActiveWork, isProcessing],
+  );
+
+  // Global drag-and-drop & clipboard paste (Ctrl/Cmd+V)
+  const dropPasteMode: 'replace' | 'append_images' | null =
+    capabilitiesOpen || modelsOpen || pendingGuard !== null
+      ? null
+      : phase === 'idle' && route.kind !== 'guide'
+        ? 'replace'
+        : (phase === 'configuring' || phase === 'reviewing') &&
+            mediaKind === 'image'
+          ? 'append_images'
+          : null;
+
+  useEffect(() => {
+    dragDepthRef.current = 0;
+    if (!dropPasteMode) {
+      return;
+    }
+
+    const hasFiles = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types ?? []).includes('Files');
+
+    const handleDragEnter = (e: DragEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current += 1;
+      setIsGlobalDragging(true);
+    };
+
+    const handleDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+    };
+
+    const handleDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) {
+        setIsGlobalDragging(false);
+      }
+    };
+
+    const handleDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setIsGlobalDragging(false);
+      const dropped = Array.from(e.dataTransfer?.files ?? []);
+      if (dropped.length === 0) return;
+      if (dropPasteMode === 'replace') {
+        void handleFilesSelected(dropped);
+      } else {
+        void handleAddImages(dropped);
+      }
+    };
+
+    const clearDragState = () => {
+      dragDepthRef.current = 0;
+      setIsGlobalDragging(false);
+    };
+
+    const handlePaste = (e: ClipboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'TEXTAREA' ||
+          target.isContentEditable ||
+          (target.tagName === 'INPUT' &&
+            !['checkbox', 'radio', 'range', 'file', 'button'].includes(
+              (target as HTMLInputElement).type,
+            )))
+      ) {
+        return;
+      }
+      const files = extractClipboardMediaFiles(
+        e.clipboardData,
+        dropPasteMode === 'replace',
+      );
+      if (files.length === 0) return;
+      e.preventDefault();
+      if (dropPasteMode === 'replace') {
+        void handleFilesSelected(files);
+      } else {
+        void handleAddImages(files);
+      }
+    };
+
+    window.addEventListener('dragenter', handleDragEnter);
+    window.addEventListener('dragover', handleDragOver);
+    window.addEventListener('dragleave', handleDragLeave);
+    window.addEventListener('drop', handleDrop);
+    window.addEventListener('dragend', clearDragState);
+    window.addEventListener('blur', clearDragState);
+    window.addEventListener('paste', handlePaste);
+
+    return () => {
+      window.removeEventListener('dragenter', handleDragEnter);
+      window.removeEventListener('dragover', handleDragOver);
+      window.removeEventListener('dragleave', handleDragLeave);
+      window.removeEventListener('drop', handleDrop);
+      window.removeEventListener('dragend', clearDragState);
+      window.removeEventListener('blur', clearDragState);
+      window.removeEventListener('paste', handlePaste);
+    };
+  }, [dropPasteMode, handleAddImages, handleFilesSelected]);
+
+  const showGlobalDropOverlay = isGlobalDragging && dropPasteMode !== null;
 
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-primary">
@@ -784,20 +1142,22 @@ export function App({ initialPath }: AppProps = {}) {
       </a>
 
       <Header
-        currentPath={route.path}
-        capabilities={capabilities}
+        phase={phase}
+        mediaKind={mediaKind}
         pwa={pwa}
-        hasActiveMedia={phase !== 'idle'}
-        cachedModelsSummary={cachedModelsSummary}
         onNavigate={(targetPath) => {
-          if (phase !== 'idle') {
-            handleResetHome();
-          }
-          navigate(targetPath);
+          requestGuardedAction(() => {
+            if (phase !== 'idle') {
+              handleResetHome();
+            }
+            navigate(targetPath);
+          });
         }}
-        onResetHome={handleResetHome}
-        onOpenCapabilities={() => setCapabilitiesOpen(true)}
+        onResetHome={() => {
+          requestGuardedAction(handleResetHome);
+        }}
         onOpenModels={() => setModelsOpen(true)}
+        onOpenCapabilities={() => setCapabilitiesOpen(true)}
       />
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 sm:py-10">
@@ -829,6 +1189,10 @@ export function App({ initialPath }: AppProps = {}) {
                 <>
                   <Dropzone
                     errorMessage={dropError}
+                    videoSupported={videoSupported}
+                    isGlobalDragActive={
+                      isGlobalDragging && dropPasteMode === 'replace'
+                    }
                     onFilesSelected={(files) => {
                       void handleFilesSelected(files);
                     }}
@@ -837,28 +1201,36 @@ export function App({ initialPath }: AppProps = {}) {
                   <PresetConfigurator
                     config={config}
                     onChange={setConfig}
+                    onPresetSelect={handleLandingPresetSelect}
                     mode="landing"
                   />
                 </>
               )}
 
-              <SeoContentSections route={route} onNavigate={navigate} />
+              <SeoContentSections
+                route={route}
+                onNavigate={navigate}
+                onSelectWorkflow={handleSelectWorkflow}
+              />
             </>
           ) : phase === 'reviewing' && mediaKind === 'image' ? (
             <ImageBatchStudio
               files={mediaFiles}
               sessionConfig={config}
               capabilities={capabilities}
+              initialRenderPrefs={renderPrefs}
+              hasCustomPreferences={hasCustomPrefs}
+              dropError={dropError}
               onUpdateSessionConfig={setConfig}
+              onRenderPrefsChange={handleUpdateRenderPrefs}
+              onResetDefaults={handleResetPreferences}
+              onWorkStateChange={setImageWorkState}
               onAddImages={(files) => {
                 void handleAddImages(files);
               }}
               onRemoveImage={handleRemoveFile}
               onBackToConfigure={() => setPhase('configuring')}
-              onResetHome={handleResetHome}
-              onCacheMutated={() => {
-                void refreshModelCacheSummary();
-              }}
+              onResetHome={() => requestGuardedAction(handleResetHome)}
             />
           ) : (phase === 'downloading_models' ||
               phase === 'scanning' ||
@@ -869,7 +1241,6 @@ export function App({ initialPath }: AppProps = {}) {
               videoFile={mediaFiles[0]}
               preset={config.preset}
               tier={config.tier}
-              backend={activeBackend}
               progress={videoScanProgress}
               errorMessage={phase === 'error' ? videoScanError : null}
               autoConvert={config.autoConvert}
@@ -893,7 +1264,7 @@ export function App({ initialPath }: AppProps = {}) {
               capabilities={capabilities}
               sessionConfig={config}
               renderConfig={videoRenderConfig}
-              onRenderConfigChange={setVideoRenderConfig}
+              onRenderConfigChange={handleUpdateVideoRenderConfig}
               onSessionConfigChange={setConfig}
               onTrackOverride={handleUpdateVideoTrackOverride}
               onResetOverrides={handleResetVideoTrackOverrides}
@@ -907,7 +1278,10 @@ export function App({ initialPath }: AppProps = {}) {
                 clearVideoExportState();
                 setPhase('configuring');
               }}
-              onConvertAnother={handleResetHome}
+              onConvertAnother={() => requestGuardedAction(handleResetHome)}
+              onResetDefaults={
+                hasCustomPrefs ? handleResetPreferences : undefined
+              }
             />
           ) : (phase === 'exporting' || phase === 'done') &&
             mediaKind === 'video' &&
@@ -965,7 +1339,7 @@ export function App({ initialPath }: AppProps = {}) {
                 <div>
                   <button
                     type="button"
-                    onClick={handleResetHome}
+                    onClick={() => requestGuardedAction(handleResetHome)}
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline"
                   >
                     <ArrowLeft className="size-3.5" aria-hidden="true" />
@@ -980,27 +1354,50 @@ export function App({ initialPath }: AppProps = {}) {
                   </h1>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={videoDecoderUnavailable}
-                  onClick={() => {
-                    if (mediaKind === 'image') {
-                      setPhase('reviewing');
-                    } else {
-                      void handleStartVideoScan();
-                    }
-                  }}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-contrast shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Play className="size-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    {mediaKind === 'video'
-                      ? config.autoConvert
-                        ? t('config.startButtonVideoAutoConvert')
-                        : t('config.startButtonVideo')
-                      : t('config.startButtonImages')}
-                  </span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {canResumeVideoReview && (
+                    <button
+                      type="button"
+                      onClick={handleResumeVideoReview}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-accent-contrast shadow-sm transition-colors hover:bg-accent-hover"
+                    >
+                      <Eye className="size-4 shrink-0" aria-hidden="true" />
+                      <span>{t('config.resumePreviewButton')}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={videoDecoderUnavailable}
+                    onClick={() => {
+                      if (mediaKind === 'image') {
+                        setPhase('reviewing');
+                      } else {
+                        void handleStartVideoScan();
+                      }
+                    }}
+                    className={`inline-flex min-h-11 items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      canResumeVideoReview
+                        ? 'border border-border-strong bg-elevated text-primary hover:border-accent'
+                        : 'bg-accent text-accent-contrast shadow-sm hover:bg-accent-hover'
+                    }`}
+                  >
+                    {canResumeVideoReview ? (
+                      <RefreshCw className="size-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Play className="size-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {mediaKind === 'video'
+                        ? canResumeVideoReview
+                          ? t('config.rescanVideoButton')
+                          : config.autoConvert
+                            ? t('config.startButtonVideoAutoConvert')
+                            : t('config.startButtonVideo')
+                        : t('config.startButtonImages')}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {dropError && (
@@ -1026,11 +1423,6 @@ export function App({ initialPath }: AppProps = {}) {
                   <MediaSummaryCard
                     mediaKind={mediaKind}
                     files={mediaFiles}
-                    capabilities={capabilities}
-                    downscale720p={config.downscale720p}
-                    onToggleDownscale720p={(checked) =>
-                      setConfig((prev) => ({ ...prev, downscale720p: checked }))
-                    }
                     onAddImages={(files) => {
                       void handleAddImages(files);
                     }}
@@ -1044,6 +1436,10 @@ export function App({ initialPath }: AppProps = {}) {
                     onChange={setConfig}
                     mode="configure"
                     mediaKind={mediaKind}
+                    show720pRecommended={show720pRecommended}
+                    onResetDefaults={
+                      hasCustomPrefs ? handleResetPreferences : undefined
+                    }
                   />
                 </div>
               </div>
@@ -1052,116 +1448,17 @@ export function App({ initialPath }: AppProps = {}) {
         </div>
       </main>
 
-      <footer className="border-t border-border-subtle bg-surface/60">
-        <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 text-xs text-muted sm:px-6">
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-3">
-            <div className="space-y-2">
-              <p className="font-semibold tracking-wide text-primary uppercase">
-                Offline Blur Tools
-              </p>
-              <ul className="space-y-1.5">
-                {getToolRoutes().map((tool) => (
-                  <li key={tool.path}>
-                    <RouteLink
-                      to={tool.path}
-                      onNavigate={(targetPath) => {
-                        if (phase !== 'idle') handleResetHome();
-                        navigate(targetPath);
-                      }}
-                      className="text-secondary hover:text-accent"
-                    >
-                      {tool.breadcrumbLabel}
-                    </RouteLink>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="space-y-2">
-              <p className="font-semibold tracking-wide text-primary uppercase">
-                Guides &amp; Architecture
-              </p>
-              <ul className="space-y-1.5">
-                {getGuideRoutes().map((guide) => (
-                  <li key={guide.path}>
-                    <RouteLink
-                      to={guide.path}
-                      onNavigate={(targetPath) => {
-                        if (phase !== 'idle') handleResetHome();
-                        navigate(targetPath);
-                      }}
-                      className="text-secondary hover:text-accent"
-                    >
-                      {guide.breadcrumbLabel}
-                    </RouteLink>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="space-y-2">
-              <p className="font-semibold tracking-wide text-primary uppercase">
-                Diagnostics &amp; Open Source
-              </p>
-              <ul className="space-y-1.5">
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => setCapabilitiesOpen(true)}
-                    className="font-medium text-secondary hover:text-accent"
-                  >
-                    {t('footer.diagnosticsLink')}
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => setModelsOpen(true)}
-                    className="font-medium text-secondary hover:text-accent"
-                  >
-                    {t('footer.modelsLink')}
-                  </button>
-                </li>
-                <li>
-                  <a
-                    href={BRAND.repoUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-medium text-secondary hover:text-accent"
-                  >
-                    {t('footer.sourceLink')}
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="/llms.txt"
-                    className="font-medium text-secondary hover:text-accent"
-                  >
-                    llms.txt (AI Reference)
-                  </a>
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-4">
-            <p>{t('footer.privacy')}</p>
-            <p>
-              <RouteLink
-                to="/"
-                onNavigate={(targetPath) => {
-                  if (phase !== 'idle') handleResetHome();
-                  navigate(targetPath);
-                }}
-                className="font-semibold text-secondary hover:text-accent"
-              >
-                {BRAND.displayName}
-              </RouteLink>{' '}
-              · v{BRAND.version}
-            </p>
-          </div>
-        </div>
-      </footer>
+      <Footer
+        compact={phase !== 'idle'}
+        onNavigate={(targetPath) => {
+          requestGuardedAction(() => {
+            if (phase !== 'idle') handleResetHome();
+            navigate(targetPath);
+          });
+        }}
+        onOpenModels={() => setModelsOpen(true)}
+        onOpenCapabilities={() => setCapabilitiesOpen(true)}
+      />
 
       <CapabilitiesDialog
         open={capabilitiesOpen}
@@ -1173,8 +1470,47 @@ export function App({ initialPath }: AppProps = {}) {
       <ModelManagerDrawer
         open={modelsOpen}
         onClose={() => setModelsOpen(false)}
-        onCacheChange={handleModelCacheChange}
       />
+
+      <ConfirmDialog
+        open={pendingGuard !== null}
+        title={
+          pendingGuard?.isProcessing
+            ? t('confirmLeave.processingTitle')
+            : t('confirmLeave.unsavedTitle')
+        }
+        message={
+          pendingGuard?.isProcessing
+            ? t('confirmLeave.processingBody')
+            : t('confirmLeave.unsavedBody')
+        }
+        confirmLabel={
+          pendingGuard?.isProcessing
+            ? t('confirmLeave.processingConfirm')
+            : t('confirmLeave.unsavedConfirm')
+        }
+        cancelLabel={t('confirmLeave.stayButton')}
+        onConfirm={() => {
+          const action = pendingGuard?.action;
+          setPendingGuard(null);
+          action?.();
+        }}
+        onCancel={() => setPendingGuard(null)}
+      />
+
+      {showGlobalDropOverlay && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-4 z-40 flex flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-accent bg-surface/90 shadow-2xl backdrop-blur-sm"
+        >
+          <UploadCloud className="size-12 text-accent" />
+          <p className="text-lg font-bold text-primary">
+            {dropPasteMode === 'replace'
+              ? t('dropzone.globalDropOpen')
+              : t('dropzone.globalDropAddPhotos')}
+          </p>
+        </div>
+      )}
     </div>
   );
 }

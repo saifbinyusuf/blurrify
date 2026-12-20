@@ -301,3 +301,101 @@ export async function createLocalSampleImageFile(): Promise<File> {
 
   return new File([blob], 'blurrify-sample-studio.png', { type: 'image/png' });
 }
+
+/**
+ * Loads the real detectable anime sample video (/sample-demo.mp4) when video is
+ * supported, falling back to /sample-demo.jpg or an in-memory PNG if offline.
+ */
+export async function loadSampleMediaFile(preferVideo = true): Promise<File> {
+  if (preferVideo) {
+    try {
+      const res = await fetch('/sample-demo.mp4', { cache: 'default' });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob.size > 0) {
+          return new File([blob], 'blurrify-sample.mp4', {
+            type: blob.type || 'video/mp4',
+          });
+        }
+      }
+    } catch {
+      // Fall through to sample image
+    }
+  }
+
+  try {
+    const res = await fetch('/sample-demo.jpg', { cache: 'default' });
+    if (res.ok) {
+      const blob = await res.blob();
+      if (blob.size > 0) {
+        return new File([blob], 'blurrify-sample.jpg', {
+          type: blob.type || 'image/jpeg',
+        });
+      }
+    }
+  } catch {
+    // Fall through to offline canvas fallback
+  }
+
+  return createLocalSampleImageFile();
+}
+
+function extensionForMime(mime: string): string {
+  const normalized = mime.toLowerCase();
+  if (normalized === 'image/jpeg') return 'jpg';
+  if (normalized === 'image/webp') return 'webp';
+  if (normalized === 'video/mp4') return 'mp4';
+  if (normalized === 'video/webm') return 'webm';
+  if (normalized === 'video/quicktime') return 'mov';
+  return 'png';
+}
+
+function normalizePastedFile(file: File, index: number, stamp: number): File {
+  const rawName = file.name?.trim() ?? '';
+  const isGenericImage =
+    !rawName ||
+    /^image\.(png|jpe?g|webp)$/i.test(rawName) ||
+    /^blob$/i.test(rawName);
+  if (!isGenericImage) {
+    return file;
+  }
+  const ext = extensionForMime(file.type);
+  const prefix = classifyFile(file) === 'video' ? 'pasted-video' : 'pasted-photo';
+  const suffix = index > 0 ? `-${index + 1}` : '';
+  return new File([file], `${prefix}-${stamp}${suffix}.${ext}`, {
+    type: file.type || (prefix === 'pasted-video' ? 'video/mp4' : 'image/png'),
+  });
+}
+
+/**
+ * Extracts supported media files from a clipboard paste event, renaming generic
+ * screenshot names (like "image.png") so batch ZIP exports never collide.
+ */
+export function extractClipboardMediaFiles(
+  clipboardData: DataTransfer | null,
+  acceptVideo: boolean,
+): File[] {
+  if (!clipboardData) return [];
+
+  const collected: File[] = [];
+  if (clipboardData.items && clipboardData.items.length > 0) {
+    for (const item of Array.from(clipboardData.items)) {
+      if (item.kind !== 'file') continue;
+      const file = item.getAsFile();
+      if (file) collected.push(file);
+    }
+  } else if (clipboardData.files && clipboardData.files.length > 0) {
+    collected.push(...Array.from(clipboardData.files));
+  }
+
+  const stamp = Date.now();
+  const out: File[] = [];
+  for (let i = 0; i < collected.length; i += 1) {
+    const file = collected[i];
+    const kind = classifyFile(file);
+    if (!kind) continue;
+    if (kind === 'video' && !acceptVideo) continue;
+    out.push(normalizePastedFile(file, out.length, stamp));
+  }
+  return out;
+}

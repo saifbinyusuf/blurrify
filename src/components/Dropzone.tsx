@@ -7,49 +7,49 @@ import {
 } from 'react';
 import { FileVideo, ImagePlus, Sparkles, UploadCloud } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { ACCEPT_MEDIA_STRING, createLocalSampleImageFile } from '../lib/media';
+import { ACCEPT_MEDIA_STRING, loadSampleMediaFile } from '../lib/media';
 
 interface DropzoneProps {
   errorMessage: string | null;
+  videoSupported?: boolean;
+  isGlobalDragActive?: boolean;
   onFilesSelected: (files: File[]) => void;
 }
 
 const SUPPORTED_BADGES = ['MP4', 'WebM', 'MOV', 'JPG', 'PNG', 'WebP'] as const;
 
-export function Dropzone({ errorMessage, onFilesSelected }: DropzoneProps) {
+export function Dropzone({
+  errorMessage,
+  videoSupported = true,
+  isGlobalDragActive = false,
+  onFilesSelected,
+}: DropzoneProps) {
   const { t } = useI18n();
   const inputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [generatingSample, setGeneratingSample] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
+
+  const highlightDrop = isDragging || isGlobalDragActive;
 
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    e.stopPropagation();
     setIsDragging(true);
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    e.stopPropagation();
     if (!isDragging) setIsDragging(true);
   };
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    e.stopPropagation();
     if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
     setIsDragging(false);
   };
 
-  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const handleDrop = () => {
     setIsDragging(false);
-    const dropped = Array.from(e.dataTransfer.files);
-    if (dropped.length > 0) {
-      onFilesSelected(dropped);
-    }
   };
 
   const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -61,12 +61,12 @@ export function Dropzone({ errorMessage, onFilesSelected }: DropzoneProps) {
   };
 
   const handleTrySample = async () => {
-    setGeneratingSample(true);
+    setLoadingSample(true);
     try {
-      const sampleFile = await createLocalSampleImageFile();
+      const sampleFile = await loadSampleMediaFile(videoSupported);
       onFilesSelected([sampleFile]);
     } finally {
-      setGeneratingSample(false);
+      setLoadingSample(false);
     }
   };
 
@@ -78,7 +78,7 @@ export function Dropzone({ errorMessage, onFilesSelected }: DropzoneProps) {
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={`relative rounded-2xl border-2 border-dashed p-8 text-center transition-colors sm:p-10 ${
-          isDragging
+          highlightDrop
             ? 'border-accent bg-accent-soft/30'
             : 'border-border-strong bg-surface hover:border-accent/70'
         }`}
@@ -102,7 +102,7 @@ export function Dropzone({ errorMessage, onFilesSelected }: DropzoneProps) {
             id="dropzone-heading"
             className="text-xl font-semibold text-primary sm:text-2xl"
           >
-            {isDragging ? t('dropzone.dropActive') : t('dropzone.heading')}
+            {highlightDrop ? t('dropzone.dropActive') : t('dropzone.heading')}
           </h2>
 
           <p className="mt-2 text-sm text-secondary sm:text-base">
@@ -124,7 +124,7 @@ export function Dropzone({ errorMessage, onFilesSelected }: DropzoneProps) {
               onClick={() => {
                 void handleTrySample();
               }}
-              disabled={generatingSample}
+              disabled={loadingSample}
               className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border-strong bg-elevated px-4 py-2.5 text-sm font-medium text-primary transition-colors hover:border-accent disabled:opacity-60"
             >
               <Sparkles
@@ -132,15 +132,19 @@ export function Dropzone({ errorMessage, onFilesSelected }: DropzoneProps) {
                 aria-hidden="true"
               />
               <span>
-                {generatingSample
-                  ? t('dropzone.sampleGenerating')
-                  : t('dropzone.sampleButton')}
+                {loadingSample
+                  ? t('dropzone.sampleLoading')
+                  : videoSupported
+                    ? t('dropzone.sampleVideoButton')
+                    : t('dropzone.sampleButton')}
               </span>
             </button>
           </div>
 
+          <p className="mt-3 text-xs text-muted">{t('dropzone.pasteHint')}</p>
+
           <div
-            className="mt-6 flex flex-wrap items-center justify-center gap-2"
+            className="mt-5 flex flex-wrap items-center justify-center gap-2"
             aria-label={t('dropzone.formatsLabel')}
           >
             <ImagePlus

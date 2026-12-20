@@ -1,5 +1,4 @@
 import type { ModelId } from '../config/models';
-import { formatBytes } from '../config/models';
 import { predownloadModels } from '../storage/modelCache';
 import type {
   ExecutionBackend,
@@ -272,7 +271,7 @@ function makeDownloadReporter(id: string) {
     emitProgress(id, {
       phase: 'downloading',
       percent: p.percent,
-      detail: `${p.modelId} · ${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)}`,
+      detail: 'Downloading tools (one-time setup)…',
     });
   };
 }
@@ -526,7 +525,7 @@ async function handleAnalyzeImage(
     emitProgress(req.id, {
       phase: 'scanning',
       percent: 15,
-      detail: req.preset,
+      detail: 'Analyzing photo…',
     });
 
     const inferStart = performance.now();
@@ -559,7 +558,7 @@ async function handleAnalyzeImage(
       emitProgress(req.id, {
         phase: 'scanning',
         percent: 60,
-        detail: 'Segmenting hair, arms, legs & face',
+        detail: 'Detecting areas…',
       });
       const { detections: segDetections } = await detectSegFormerClothes(
         runtime,
@@ -581,7 +580,7 @@ async function handleAnalyzeImage(
       emitProgress(req.id, {
         phase: 'scanning',
         percent: 42,
-        detail: 'Detecting & aligning faces (SCRFD)',
+        detail: 'Detecting faces…',
       });
       const { faces: detectedFaces } = await detectFacesWithTwoStageCrop(
         req.imageBitmap,
@@ -614,7 +613,7 @@ async function handleAnalyzeImage(
         emitProgress(req.id, {
           phase: 'scanning',
           percent: 72,
-          detail: 'Verifying headwear & body context (MobileCLIP2)',
+          detail: 'Refining detections…',
         });
         await loadModelTracked(clipModelId);
 
@@ -729,7 +728,7 @@ async function handlePreload(
         emitProgress(req.id, {
           phase: 'downloading',
           percent: p.overallPercent,
-          detail: `${p.currentModelId} · ${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)}`,
+          detail: 'Downloading tools (one-time setup)…',
         });
       },
     });
@@ -1359,7 +1358,7 @@ async function handleVideoScan(
       emitProgress(req.id, {
         phase: 'scanning',
         percent: 96,
-        detail: `Verifying tracks & headwear (${req.tier === 'high' ? 'MobileCLIP2-S2' : 'MobileCLIP2-S0'})…`,
+        detail: 'Refining detections…',
       });
       await loadModelTracked(clipModelId);
 

@@ -228,12 +228,10 @@ async function handleScanPass1(
 
   let mlReadyResolve: ((backend: ExecutionBackend) => void) | null = null;
   let mlReadyReject: ((err: Error) => void) | null = null;
-  let mlReadyBackend: ExecutionBackend | null = null;
   let mlError: Error | null = null;
   let decoderError: Error | null = null;
   let inFlightMlFrames = 0;
   let lastCompletedTimestampSec = 0;
-  let latestTrackCount = 0;
 
   const pendingCutFrames: PendingCutFrame[] = [];
   const closePendingCutFrames = () => {
@@ -298,7 +296,6 @@ async function handleScanPass1(
   port.onmessage = (event: MessageEvent<MlToVideoMessage>) => {
     const msg = event.data;
     if (msg.type === 'mlReady') {
-      mlReadyBackend = msg.backend;
       mlReadyResolve?.(msg.backend);
       mlReadyResolve = null;
       mlReadyReject = null;
@@ -310,7 +307,6 @@ async function handleScanPass1(
         lastCompletedTimestampSec,
         msg.timestampSec,
       );
-      latestTrackCount = msg.trackCount;
       wakeBackpressure();
       return;
     }
@@ -422,7 +418,7 @@ async function handleScanPass1(
     }
 
     // Now wait for ML worker to finish loading ONNX models (demux/probe already complete!)
-    const activeBackend = await mlReadyPromise;
+    await mlReadyPromise;
     if (aborted) {
       throw new DOMException('Video scan cancelled', 'AbortError');
     }
@@ -470,7 +466,7 @@ async function handleScanPass1(
           etaSec !== undefined && Number.isFinite(etaSec)
             ? Math.max(0, Math.round(etaSec))
             : undefined,
-        detail: `${mlReadyBackend ?? activeBackend} · ${sampledFrames} sampled · ${sceneCutTimestampsSec.length} cuts · ${latestTrackCount} tracks`,
+        detail: 'Scanning video…',
       });
     };
 
@@ -608,7 +604,7 @@ async function handleScanPass1(
       percent: 0,
       processedFrames: 0,
       totalFrames: rawDuration > 0 ? estimatedTotalFrames : undefined,
-      detail: `${activeBackend} · 0 sampled · 0 cuts · 0 tracks`,
+      detail: 'Scanning video…',
     });
 
     const sink = new EncodedPacketSink(videoTrack);
@@ -679,7 +675,7 @@ async function handleScanPass1(
       percent: req.preset === 'women' || req.preset === 'men' ? 94 : 100,
       processedFrames: decodedFrames,
       totalFrames: decodedFrames,
-      detail: `${activeBackend} · ${sampledFrames} sampled · ${sceneCutTimestampsSec.length} cuts · ${latestTrackCount} tracks`,
+      detail: 'Scanning video…',
     });
 
     finishedSent = true;
@@ -1237,7 +1233,6 @@ async function handleExportPass2(
       const fps = encodedInputFrames / elapsedSec;
       const etaSec =
         ratio > 0.02 ? (elapsedSec * (1 - ratio)) / ratio : undefined;
-      const containerLabel = selected.container.toUpperCase();
 
       emitProgress(req.id, {
         phase: 'exporting',
@@ -1249,7 +1244,7 @@ async function handleExportPass2(
           etaSec !== undefined && Number.isFinite(etaSec)
             ? Math.max(0, Math.round(etaSec))
             : undefined,
-        detail: `${containerLabel} · ${outW}×${outH} · ${activeRenderer === 'webgl2' ? 'WebGL2' : 'Canvas 2D'}${streamedToDisk ? ' · Streaming' : ''}`,
+        detail: streamedToDisk ? 'Saving directly to file…' : 'Applying blur…',
       });
     };
 
@@ -1406,7 +1401,7 @@ async function handleExportPass2(
       percent: 0,
       processedFrames: 0,
       totalFrames: rawDuration > 0 ? estimatedTotalFrames : undefined,
-      detail: `${selected.container.toUpperCase()} · ${outW}×${outH} · Preparing encoder…`,
+      detail: 'Preparing video…',
     });
 
     const videoSink = new EncodedPacketSink(videoTrack);
@@ -1479,7 +1474,7 @@ async function handleExportPass2(
       percent: 97,
       processedFrames: encodedInputFrames,
       totalFrames: encodedInputFrames,
-      detail: `Finalizing ${selected.container.toUpperCase()} container…`,
+      detail: 'Finalizing video…',
     });
 
     audioDrainAll = true;
@@ -1523,7 +1518,7 @@ async function handleExportPass2(
       percent: 100,
       processedFrames: encodedInputFrames,
       totalFrames: encodedInputFrames,
-      detail: `Done · ${selected.container.toUpperCase()}`,
+      detail: 'Done',
     });
 
     const payload: VideoExportWorkerPayload = {

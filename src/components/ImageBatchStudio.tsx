@@ -5,13 +5,11 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type ChangeEvent,
 } from 'react';
 import {
   Archive,
   ArrowLeft,
-  ChevronDown,
   Download,
   Eye,
   EyeOff,
@@ -34,28 +32,29 @@ import {
   triggerBlobDownload,
 } from '../lib/imageExport';
 import { ACCEPT_IMAGE_STRING } from '../lib/media';
-import { NUDENET_CONFIGURABLE_CLASSES } from '../ml/detectors/nudenet';
 import {
-  SEGFORMER_AWRAH_CLASSES,
-  type SegFormerAwrahLabel,
-} from '../ml/detectors/segformerClothes';
+  DEFAULT_RENDER_PREFS,
+  DEFAULT_USER_PREFERENCES,
+  buildRenderConfigFromPreferences,
+  getDefaultTierForDevice,
+  type RenderStylePreferences,
+} from '../lib/preferences';
 import { mlClient } from '../ml/mlClient';
 import { resolveBlurRegionsForFrame } from '../render/filterTracks';
+import { formatRegionLabel } from '../render/reviewHelpers';
 import { BlurCompositor } from '../render/webglBlur';
 import type {
   BlurRenderConfig,
-  BlurStyle,
   BrowserCapabilities,
-  ExecutionBackend,
   LoadedMediaFile,
   PresetMode,
   QualityTier,
   ScanResult,
   SessionConfig,
-  StrictnessLevel,
   TrackOverride,
   WorkerProgressEvent,
 } from '../types/pipeline';
+import { StyleControls } from './ReviewStudio/StyleControls';
 
 interface ImageEntryState {
   status: 'pending' | 'scanning' | 'done' | 'error';
@@ -64,11 +63,23 @@ interface ImageEntryState {
   errorMessage?: string;
 }
 
+export interface ImageWorkState {
+  busy: boolean;
+  hasWork: boolean;
+  hasOverrides: boolean;
+}
+
 interface ImageBatchStudioProps {
   files: LoadedMediaFile[];
   sessionConfig: SessionConfig;
   capabilities: BrowserCapabilities | null;
+  initialRenderPrefs?: RenderStylePreferences;
+  hasCustomPreferences?: boolean;
+  dropError?: string | null;
   onUpdateSessionConfig: (next: SessionConfig) => void;
+  onRenderPrefsChange?: (prefs: RenderStylePreferences) => void;
+  onResetDefaults?: () => void;
+  onWorkStateChange?: (state: ImageWorkState) => void;
   onAddImages: (files: File[]) => void;
   onRemoveImage: (id: string) => void;
   onBackToConfigure: () => void;
@@ -76,18 +87,17 @@ interface ImageBatchStudioProps {
   onCacheMutated?: () => void;
 }
 
-function sliderStyle(value: number, min: number, max: number): CSSProperties {
-  return {
-    '--attr-min': String(min),
-    '--attr-max': String(max),
-    '--control-value': String(value),
-  } as CSSProperties;
-}
-
 export function ImageBatchStudio({
   files,
   sessionConfig,
+  capabilities,
+  initialRenderPrefs,
+  hasCustomPreferences = false,
+  dropError = null,
   onUpdateSessionConfig,
+  onRenderPrefsChange,
+  onResetDefaults,
+  onWorkStateChange,
   onAddImages,
   onRemoveImage,
   onBackToConfigure,
@@ -132,19 +142,15 @@ export function ImageBatchStudio({
   const [scannedTier, setScannedTier] = useState<QualityTier>(sessionConfig.tier);
   const [scanRunId, setScanRunId] = useState(0);
 
-  const [renderConfig, setRenderConfig] = useState<BlurRenderConfig>(() => ({
-    style: sessionConfig.blurStyle,
-    intensity: 75,
-    maskPaddingPx: 8,
-    temporalPaddingSec: 0.3,
-    strictness: sessionConfig.strictness,
-    confidenceThreshold: getDefaultConfidenceThreshold(sessionConfig.preset),
-    blurFemaleFaceInNsfwMode: false,
-    nsfwExtraClasses: [],
-  }));
+  const [renderConfig, setRenderConfig] = useState<BlurRenderConfig>(() =>
+    buildRenderConfigFromPreferences(
+      sessionConfig,
+      initialRenderPrefs ?? DEFAULT_RENDER_PREFS,
+    ),
+  );
 
+  const [hoveredTrackId, setHoveredTrackId] = useState<string | null>(null);
   const [showOriginal, setShowOriginal] = useState(false);
-  const [activeRenderer, setActiveRenderer] = useState<'webgl2' | 'canvas2d'>('webgl2');
   const [workerProgress, setWorkerProgress] = useState<WorkerProgressEvent | null>(null);
   const [scanningIndex, setScanningIndex] = useState<{ current: number; total: number } | null>(null);
   const [isExporting, setIsExporting] = useState<null | { mode: 'single' | 'zip'; current: number; total: number }>(null);
@@ -349,14 +355,11 @@ export function ImageBatchStudio({
       }
 
       const regionsToDraw = showOriginal ? [] : activeRegions;
-      const renderer = compositorRef.current.render(
+      compositorRef.current.render(
         bitmap,
         regionsToDraw,
         renderConfig,
       );
-      if (!cancelled) {
-        setActiveRenderer(renderer);
-      }
     };
 
     void draw();
@@ -464,6 +467,68 @@ export function ImageBatchStudio({
     });
   };
 
+  const handleResetActiveOverrides = () => {
+    if (!activeFile) return;
+    updateEntries((prev) => {
+      const current = prev[activeFile.id];
+      if (!current?.scanResult) return prev;
+      return {
+        ...prev,
+        [activeFile.id]: {
+          ...current,
+          scanResult: {
+            ...current.scanResult,
+            tracks: current.scanResult.tracks.map((tr) =>
+              tr.override === 'auto' ? tr : { ...tr, override: 'auto' },
+            ),
+          },
+        },
+      };
+    });
+  };
+
+  const handleRenderConfigChange = (next: BlurRenderConfig) => {
+    setRenderConfig(next);
+    onRenderPrefsChange?.({
+      intensity: next.intensity,
+      maskPaddingPx: next.maskPaddingPx,
+      temporalPaddingSec: next.temporalPaddingSec,
+      blurFemaleFaceInNsfwMode: next.blurFemaleFaceInNsfwMode,
+      nsfwExtraClasses: [...(next.nsfwExtraClasses ?? [])],
+    });
+    if (
+      next.style !== sessionConfig.blurStyle ||
+      next.strictness !== sessionConfig.strictness
+    ) {
+      onUpdateSessionConfig({
+        ...sessionConfig,
+        blurStyle: next.style,
+        strictness: next.strictness,
+      });
+    }
+  };
+
+  const handleResetStyleDefaults = () => {
+    const defaultTier = getDefaultTierForDevice(
+      capabilities?.isMobileOrLowRam ?? false,
+    );
+    const defaultSession: SessionConfig = {
+      ...sessionConfig,
+      preset: DEFAULT_USER_PREFERENCES.preset,
+      strictness: DEFAULT_USER_PREFERENCES.strictness,
+      tier: defaultTier,
+      blurStyle: DEFAULT_USER_PREFERENCES.blurStyle,
+      muteAudio: DEFAULT_USER_PREFERENCES.muteAudio,
+      autoConvert: DEFAULT_USER_PREFERENCES.autoConvert,
+    };
+    setActivePreset(DEFAULT_USER_PREFERENCES.preset);
+    setActiveTier(defaultTier);
+    setRenderConfig(
+      buildRenderConfigFromPreferences(defaultSession, DEFAULT_RENDER_PREFS),
+    );
+    onResetDefaults?.();
+  };
+
   const handleRescan = () => {
     setAutoConvertBanner(null);
     autoConvertedKeyRef.current = null;
@@ -500,21 +565,36 @@ export function ImageBatchStudio({
     }
   };
 
-  const handleToggleExtraClass = (label: string, checked: boolean) => {
-    setRenderConfig((prev) => {
-      const current = new Set(prev.nsfwExtraClasses ?? []);
-      if (checked) current.add(label);
-      else current.delete(label);
-      return { ...prev, nsfwExtraClasses: Array.from(current) };
-    });
-  };
-
   const presetDirty = activePreset !== scannedPreset || activeTier !== scannedTier;
   const readyCount = files.filter((f) => entries[f.id]?.status === 'done').length;
   const isBusyScanning = scanningIndex !== null;
 
-  const formatBackend = (backend: ExecutionBackend) =>
-    t(`imageStudio.backendShort.${backend}`);
+  const hasAnyOverrides = useMemo(
+    () =>
+      Object.values(entries).some((entry) =>
+        Boolean(entry.scanResult?.tracks.some((tr) => tr.override !== 'auto')),
+      ),
+    [entries],
+  );
+  const activeHasOverrides = Boolean(
+    activeEntry?.scanResult?.tracks.some((tr) => tr.override !== 'auto'),
+  );
+
+  const hoveredBox = useMemo(() => {
+    if (!hoveredTrackId || showOriginal || !activeEntry?.scanResult) return null;
+    const track = activeEntry.scanResult.tracks.find(
+      (tr) => tr.trackId === hoveredTrackId,
+    );
+    return track?.keyframes[0]?.bbox ?? null;
+  }, [activeEntry, hoveredTrackId, showOriginal]);
+
+  useEffect(() => {
+    onWorkStateChange?.({
+      busy: isBusyScanning,
+      hasWork: readyCount > 0 || isBusyScanning,
+      hasOverrides: hasAnyOverrides,
+    });
+  }, [hasAnyOverrides, isBusyScanning, onWorkStateChange, readyCount]);
 
   return (
     <section className="space-y-5">
@@ -645,6 +725,15 @@ export function ImageBatchStudio({
         </div>
       )}
 
+      {dropError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-status-danger/40 bg-status-danger-bg px-4 py-3 text-sm font-medium text-status-danger"
+        >
+          {dropError}
+        </div>
+      )}
+
       {autoConvertBanner && (
         <div
           role="status"
@@ -670,19 +759,9 @@ export function ImageBatchStudio({
                     : ''}
                   {activeEntry?.scanResult && (
                     <>
-                      {' · '}
+                      {activeFile?.width && activeFile?.height ? ' · ' : ''}
                       {t('imageStudio.blurredCount', {
                         count: activeRegions.length,
-                      })}
-                      {' · '}
-                      {t('imageStudio.inferenceTime', {
-                        ms: activeEntry.inferenceMs ?? 0,
-                      })}
-                      {' · '}
-                      {formatBackend(activeEntry.scanResult.backend)}
-                      {' · '}
-                      {t('imageStudio.rendererLabel', {
-                        renderer: activeRenderer === 'webgl2' ? 'WebGL2' : 'Canvas 2D',
                       })}
                     </>
                   )}
@@ -713,15 +792,29 @@ export function ImageBatchStudio({
             </div>
 
             <div className="relative flex min-h-[20rem] items-center justify-center bg-canvas p-3">
-              <canvas
-                ref={previewCanvasRef}
-                aria-label={
-                  showOriginal
-                    ? t('imageStudio.showingOriginal')
-                    : t('imageStudio.showingBlurred')
-                }
-                className="max-h-[60vh] max-w-full rounded-lg shadow-md"
-              />
+              <div className="relative inline-flex max-h-[60vh] max-w-full">
+                <canvas
+                  ref={previewCanvasRef}
+                  aria-label={
+                    showOriginal
+                      ? t('imageStudio.showingOriginal')
+                      : t('imageStudio.showingBlurred')
+                  }
+                  className="max-h-[60vh] max-w-full rounded-lg shadow-md"
+                />
+                {hoveredBox && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute z-10 rounded-md border-2 border-dashed border-accent bg-accent/10"
+                    style={{
+                      left: `${hoveredBox[0] * 100}%`,
+                      top: `${hoveredBox[1] * 100}%`,
+                      width: `${hoveredBox[2] * 100}%`,
+                      height: `${hoveredBox[3] * 100}%`,
+                    }}
+                  />
+                )}
+              </div>
 
               {activeEntry?.status === 'error' && (
                 <div className="absolute inset-4 flex flex-col items-center justify-center gap-3 rounded-xl border border-status-danger/40 bg-surface/95 p-6 text-center">
@@ -794,7 +887,10 @@ export function ImageBatchStudio({
                   >
                     <button
                       type="button"
-                      onClick={() => setSelectedId(item.id)}
+                      onClick={() => {
+                        setHoveredTrackId(null);
+                        setSelectedId(item.id);
+                      }}
                       className="block w-24 text-start"
                     >
                       <img
@@ -886,311 +982,42 @@ export function ImageBatchStudio({
             )}
           </div>
 
-          {/* Instant Live Style Controls */}
-          <div className="space-y-4 rounded-2xl border border-border-strong bg-surface p-4">
-            <div>
-              <h2 className="text-sm font-semibold text-primary">
-                {t('imageStudio.styleSectionTitle')}
-              </h2>
-              <p className="text-[11px] text-muted">
-                {t('imageStudio.styleSectionHint')}
-              </p>
-            </div>
-
-            <fieldset className="space-y-1.5">
-              <legend className="text-xs font-semibold text-secondary">
-                {t('config.styleLabel')}
-              </legend>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { value: 'gaussian', label: t('config.styleGaussian') },
-                    { value: 'pixelate', label: t('config.stylePixelate') },
-                    { value: 'solid_black', label: t('config.styleBlack') },
-                  ] satisfies ReadonlyArray<{ value: BlurStyle; label: string }>
-                ).map((opt) => {
-                  const active = renderConfig.style === opt.value;
-                  const id = `${baseId}-live-style-${opt.value}`;
-                  return (
-                    <label
-                      key={opt.value}
-                      htmlFor={id}
-                      className={`radio-pill flex min-h-9 cursor-pointer items-center justify-center rounded-lg border px-2 text-center text-[11px] transition-colors ${
-                        active
-                          ? 'border-accent bg-accent-soft/40 font-semibold text-primary'
-                          : 'border-border-strong bg-elevated text-secondary hover:border-accent/60'
-                      }`}
-                    >
-                      <input
-                        id={id}
-                        type="radio"
-                        name={`${baseId}-live-style`}
-                        value={opt.value}
-                        checked={active}
-                        onChange={() =>
-                          setRenderConfig((prev) => ({ ...prev, style: opt.value }))
-                        }
-                        className="sr-radio"
-                      />
-                      <span>{opt.label}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </fieldset>
-
-            {/* Intensity Slider */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <label
-                  htmlFor={`${baseId}-intensity`}
-                  className="font-semibold text-secondary"
-                >
-                  {t('imageStudio.intensityLabel')}
-                </label>
-                <span className="font-medium text-primary">
-                  {renderConfig.intensity}%
-                </span>
-              </div>
-              <input
-                id={`${baseId}-intensity`}
-                type="range"
-                min={1}
-                max={100}
-                value={renderConfig.intensity}
-                aria-valuetext={`${renderConfig.intensity}%`}
-                style={sliderStyle(renderConfig.intensity, 1, 100)}
-                onChange={(e) =>
-                  setRenderConfig((prev) => ({
-                    ...prev,
-                    intensity: Number(e.target.value),
-                  }))
-                }
-                className="blurrify-slider"
-              />
-            </div>
-
-            {/* Mask Padding Slider */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <label
-                  htmlFor={`${baseId}-padding`}
-                  className="font-semibold text-secondary"
-                >
-                  {t('imageStudio.paddingLabel')}
-                </label>
-                <span className="font-medium text-primary">
-                  {t('imageStudio.paddingValue', {
-                    px: renderConfig.maskPaddingPx,
-                  })}
-                </span>
-              </div>
-              <input
-                id={`${baseId}-padding`}
-                type="range"
-                min={0}
-                max={40}
-                value={renderConfig.maskPaddingPx}
-                aria-valuetext={`${renderConfig.maskPaddingPx} px`}
-                style={sliderStyle(renderConfig.maskPaddingPx, 0, 40)}
-                onChange={(e) =>
-                  setRenderConfig((prev) => ({
-                    ...prev,
-                    maskPaddingPx: Number(e.target.value),
-                  }))
-                }
-                className="blurrify-slider"
-              />
-            </div>
-
-            {/* Strictness toggle for Women / Men */}
-            {(scannedPreset === 'women' || scannedPreset === 'men') && (
-              <fieldset className="space-y-1.5">
-                <legend className="text-xs font-semibold text-secondary">
-                  {t('imageStudio.strictnessLabel')}
-                </legend>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      { value: 'balanced', label: t('config.strictnessBalanced') },
-                      { value: 'strict', label: t('config.strictnessStrict') },
-                    ] satisfies ReadonlyArray<{ value: StrictnessLevel; label: string }>
-                  ).map((opt) => {
-                    const active = renderConfig.strictness === opt.value;
-                    const id = `${baseId}-live-strict-${opt.value}`;
-                    return (
-                      <label
-                        key={opt.value}
-                        htmlFor={id}
-                        className={`radio-pill flex min-h-9 cursor-pointer items-center justify-center rounded-lg border px-2 text-center text-[11px] transition-colors ${
-                          active
-                            ? 'border-accent bg-accent-soft/40 font-semibold text-primary'
-                            : 'border-border-strong bg-elevated text-secondary hover:border-accent/60'
-                        }`}
-                      >
-                        <input
-                          id={id}
-                          type="radio"
-                          name={`${baseId}-live-strict`}
-                          value={opt.value}
-                          checked={active}
-                          onChange={() =>
-                            setRenderConfig((prev) => ({
-                              ...prev,
-                              strictness: opt.value,
-                            }))
-                          }
-                          className="sr-radio"
-                        />
-                        <span>{opt.label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </fieldset>
-            )}
-
-            {/* Female face & pixel-accurate Modest Awrah masks for NSFW mode */}
-            {scannedPreset === 'nsfw_awrah' && (
-              <div className="space-y-2">
-                <label
-                  htmlFor={`${baseId}-nsfw-face`}
-                  className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-xs text-primary"
-                >
-                  <input
-                    id={`${baseId}-nsfw-face`}
-                    type="checkbox"
-                    checked={renderConfig.blurFemaleFaceInNsfwMode}
-                    onChange={(e) =>
-                      setRenderConfig((prev) => ({
-                        ...prev,
-                        blurFemaleFaceInNsfwMode: e.target.checked,
-                      }))
-                    }
-                    className="size-4 rounded"
-                  />
-                  <span>{t('imageStudio.blurFemaleFaceLabel')}</span>
-                </label>
-
-                <fieldset className="space-y-1.5 rounded-lg border border-border-subtle bg-elevated/60 p-2.5">
-                  <legend className="px-1 text-[11px] font-semibold text-secondary">
-                    {t('imageStudio.pixelAwrahTitle')}
-                  </legend>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {SEGFORMER_AWRAH_CLASSES.map((cls: SegFormerAwrahLabel) => {
-                      const checked = (renderConfig.nsfwExtraClasses ?? []).includes(cls);
-                      const labelKey =
-                        cls === 'AWRAH_HAIR'
-                          ? 'imageStudio.pixelAwrahHair'
-                          : cls === 'AWRAH_ARMS'
-                            ? 'imageStudio.pixelAwrahArms'
-                            : cls === 'AWRAH_LEGS'
-                              ? 'imageStudio.pixelAwrahLegs'
-                              : 'imageStudio.pixelAwrahFace';
-                      return (
-                        <label
-                          key={cls}
-                          className="flex cursor-pointer items-center gap-2 rounded-md border border-border-subtle bg-surface px-2 py-1.5 text-[11px] font-medium text-primary"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) =>
-                              handleToggleExtraClass(cls, e.target.checked)
-                            }
-                            className="size-3.5 rounded"
-                          />
-                          <span>{t(labelKey)}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </fieldset>
-              </div>
-            )}
-
-            {/* Native Advanced Disclosure */}
-            <details className="blurrify-details rounded-xl border border-border-subtle bg-elevated/60 px-3 py-2.5">
-              <summary className="text-xs font-semibold text-secondary hover:text-primary">
-                <ChevronDown className="details-chevron" aria-hidden="true" />
-                <span>{t('imageStudio.advancedTitle')}</span>
-              </summary>
-
-              <div className="mt-3 space-y-3 pt-1">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <label
-                      htmlFor={`${baseId}-conf`}
-                      className="font-medium text-secondary"
-                    >
-                      {t('imageStudio.confidenceLabel')}
-                    </label>
-                    <span className="font-medium text-primary">
-                      {Math.round(renderConfig.confidenceThreshold * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    id={`${baseId}-conf`}
-                    type="range"
-                    min={0.15}
-                    max={0.9}
-                    step={0.05}
-                    value={renderConfig.confidenceThreshold}
-                    aria-valuetext={`${Math.round(renderConfig.confidenceThreshold * 100)}%`}
-                    style={sliderStyle(renderConfig.confidenceThreshold, 0.15, 0.9)}
-                    onChange={(e) =>
-                      setRenderConfig((prev) => ({
-                        ...prev,
-                        confidenceThreshold: Number(e.target.value),
-                      }))
-                    }
-                    className="blurrify-slider"
-                  />
-                </div>
-
-                {scannedPreset === 'nsfw_awrah' && (
-                  <div className="space-y-1.5">
-                    <p className="text-[11px] font-semibold text-secondary">
-                      {t('imageStudio.extraAwrahLabel')}
-                    </p>
-                    <div className="grid grid-cols-1 gap-1">
-                      {NUDENET_CONFIGURABLE_CLASSES.map((cls) => {
-                        const checked = (renderConfig.nsfwExtraClasses ?? []).includes(cls);
-                        return (
-                          <label
-                            key={cls}
-                            className="flex cursor-pointer items-center gap-2 text-[11px] text-secondary"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(e) =>
-                                handleToggleExtraClass(cls, e.target.checked)
-                              }
-                              className="size-3.5 rounded"
-                            />
-                            <code>{cls}</code>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </details>
-          </div>
+          {/* Instant Live Style Controls (shared with Review Studio) */}
+          <StyleControls
+            preset={scannedPreset}
+            renderConfig={renderConfig}
+            onChange={handleRenderConfigChange}
+            showTemporalPadding={false}
+            onResetDefaults={
+              hasCustomPreferences && onResetDefaults
+                ? handleResetStyleDefaults
+                : undefined
+            }
+          />
 
           {/* Detected Regions / Tracks Override List */}
           <div className="space-y-3 rounded-2xl border border-border-strong bg-surface p-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-primary">
-                {t('imageStudio.tracksSectionTitle')}
-              </h2>
-              <span className="rounded-md bg-elevated px-2 py-0.5 text-[11px] font-medium text-muted">
-                {t('imageStudio.detectedCount', {
-                  count: activeEntry?.scanResult?.tracks.length ?? 0,
-                })}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-primary">
+                  {t('imageStudio.tracksSectionTitle')}
+                </h2>
+                <span className="rounded-md bg-elevated px-2 py-0.5 text-[11px] font-medium text-muted tabular-nums">
+                  {t('imageStudio.detectedCount', {
+                    count: activeEntry?.scanResult?.tracks.length ?? 0,
+                  })}
+                </span>
+              </div>
+              {activeHasOverrides && (
+                <button
+                  type="button"
+                  onClick={handleResetActiveOverrides}
+                  className="inline-flex min-h-7 items-center gap-1 rounded-lg border border-border-strong bg-elevated px-2.5 py-1 text-[11px] font-medium text-secondary transition-colors hover:border-accent hover:text-primary"
+                >
+                  <RotateCcw className="size-3" aria-hidden="true" />
+                  <span>{t('reviewStudio.resetOverrides')}</span>
+                </button>
+              )}
             </div>
 
             {!activeEntry?.scanResult || activeEntry.scanResult.tracks.length === 0 ? (
@@ -1204,24 +1031,37 @@ export function ImageBatchStudio({
                 {activeEntry.scanResult.tracks.map((track) => {
                   const kf = track.keyframes[0];
                   const isBlurred = activeRegions.some((r) => r.trackId === track.trackId);
+                  const isHovered = hoveredTrackId === track.trackId;
                   const genderLabel =
                     track.consensusGender === 'female'
                       ? t('imageStudio.genderFemale')
                       : track.consensusGender === 'male'
                         ? t('imageStudio.genderMale')
                         : t('imageStudio.genderUnknown');
-                  const badgeLabel =
-                    kf?.regionLabel ??
-                    `${
-                      track.kind === 'person'
-                        ? t('imageStudio.kindPerson')
-                        : t('imageStudio.kindFace')
-                    } · ${genderLabel}`;
+                  const badgeLabel = kf?.regionLabel
+                    ? formatRegionLabel(kf.regionLabel)
+                    : `${
+                        track.kind === 'person'
+                          ? t('imageStudio.kindPerson')
+                          : t('imageStudio.kindFace')
+                      } · ${genderLabel}`;
 
                   return (
                     <li
                       key={track.trackId}
-                      className="flex items-center gap-2.5 rounded-xl border border-border-subtle bg-elevated p-2"
+                      onMouseEnter={() => setHoveredTrackId(track.trackId)}
+                      onMouseLeave={() => setHoveredTrackId(null)}
+                      onFocus={() => setHoveredTrackId(track.trackId)}
+                      onBlur={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setHoveredTrackId(null);
+                        }
+                      }}
+                      className={`flex items-center gap-2.5 rounded-xl border p-2 transition-colors ${
+                        isHovered
+                          ? 'border-accent bg-accent-soft/20'
+                          : 'border-border-subtle bg-elevated'
+                      }`}
                     >
                       {track.thumbnailDataUrl ? (
                         <img
@@ -1245,9 +1085,6 @@ export function ImageBatchStudio({
                             }`}
                           >
                             {badgeLabel}
-                          </span>
-                          <span className="shrink-0 text-[10px] text-muted">
-                            {Math.round((kf?.confidence ?? 0) * 100)}%
                           </span>
                         </div>
 

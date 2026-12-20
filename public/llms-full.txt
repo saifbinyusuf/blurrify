@@ -37,7 +37,7 @@ blurrify is a free, zero-signup, zero-watermark, 100% client-side AI video and i
 
 ## 4. Comparison: blurrify vs Alternatives (https://blurrify.pages.dev/compare)
 - **vs Cloud Video Editors (VEED.io, Kapwing, Flixier):** Cloud editors upload raw video to external servers and gate automated tracking or watermark-free exports behind $12–$30/month plans. blurrify uploads 0 bytes, costs $0, adds 0 watermarks, runs offline, and includes dedicated modesty/awrah presets.
-- **vs Real-Time Browsing Extensions (HaramBlur, Porda AI):** Extensions filter live webpages as you scroll. blurrify is a complementary offline file-conversion studio for permanently blurring and exporting clean MP4/WebM videos and photo batches with interactive per-track review.
+- **vs Real-Time Browsing Extensions ([HaramBlur](https://chromewebstore.google.com/detail/haramblur-blur-haram-nsfw/pbcoegikffnadpahojjhgdladmmddeji), [Porda AI](https://pordaai.com/en#download)):** Extensions filter live webpages as you scroll. blurrify is a complementary offline file-conversion studio for permanently blurring and exporting clean MP4/WebM videos and photo batches with interactive per-track review.
 - **vs Generic Browser Face Blur Tools (Blurify.me, DataBlur):** blurrify adds full-body RF-DETR-Seg silhouette masking, hijab-aware MobileCLIP2 + FairFace gender consensus, pixel-level SegFormer Hair/Arms/Legs/Face layers, and verifiable Airplane Mode PWA operation.
 
 ## 5. Browser & Format Support

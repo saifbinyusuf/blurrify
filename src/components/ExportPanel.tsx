@@ -14,8 +14,6 @@ import {
 import { formatBytes } from '../config/models';
 import { useI18n, type MessageKey } from '../i18n';
 import { formatDuration } from '../lib/media';
-import { shouldBlurTrack } from '../render/filterTracks';
-import { formatSecCompact } from '../render/reviewHelpers';
 import type {
   BrowserCapabilities,
   ExportAudioMode,
@@ -26,7 +24,6 @@ import type {
   WorkerProgressEvent,
 } from '../types/pipeline';
 import {
-  computeExportDimensions,
   estimateExportBytes,
   shouldRecommendDiskStreaming,
 } from '../video/exportHelpers';
@@ -55,15 +52,11 @@ interface ExportPanelProps {
 
 function getAudioModeLabel(
   mode: ExportAudioMode,
-  container: 'mp4' | 'webm',
-  audioCodec: string | null,
   t: (key: MessageKey, vars?: Record<string, string | number>) => string,
 ): string {
   switch (mode) {
     case 'passthrough':
-      return audioCodec
-        ? `${t('videoExport.summaryAudioPassthrough')} (${audioCodec.toUpperCase()})`
-        : t('videoExport.summaryAudioPassthrough');
+      return t('videoExport.summaryAudioPassthrough');
     case 'transcoded_opus':
       return t('videoExport.summaryAudioTranscodedOpus');
     case 'muted':
@@ -71,9 +64,7 @@ function getAudioModeLabel(
     case 'none':
       return t('videoExport.summaryAudioNone');
     case 'omitted_incompatible':
-      return t('videoExport.summaryAudioOmitted', {
-        container: container.toUpperCase(),
-      });
+      return t('videoExport.summaryAudioOmitted');
   }
 }
 
@@ -108,7 +99,6 @@ export function ExportPanel({
   const originalVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const { scanResult } = scanData;
-  const { renderConfig } = exportOptions;
 
   // Sync original (muted) video playback to exported video during side-by-side compare
   useEffect(() => {
@@ -170,16 +160,6 @@ export function ExportPanel({
     };
   }, [sideBySide, exportPreviewUrl]);
 
-  const targetDims = useMemo(
-    () =>
-      computeExportDimensions(
-        scanResult.width,
-        scanResult.height,
-        exportOptions.maxHeight ?? null,
-      ),
-    [scanResult.width, scanResult.height, exportOptions.maxHeight],
-  );
-
   const estimatedBytes = useMemo(
     () =>
       estimateExportBytes({
@@ -205,30 +185,6 @@ export function ExportPanel({
     estimatedOutputBytes: estimatedBytes,
   });
 
-  const blurredCount = useMemo(
-    () =>
-      scanResult.tracks.filter((track) =>
-        shouldBlurTrack(track, scanResult.preset, renderConfig),
-      ).length,
-    [scanResult.tracks, scanResult.preset, renderConfig],
-  );
-  const overrideCount = useMemo(
-    () => scanResult.tracks.filter((track) => track.override !== 'auto').length,
-    [scanResult.tracks],
-  );
-
-  const styleLabel =
-    renderConfig.style === 'gaussian'
-      ? t('config.styleGaussian')
-      : renderConfig.style === 'pixelate'
-        ? t('config.stylePixelate')
-        : t('config.styleBlack');
-
-  const codecLabel =
-    capabilities?.selectedVideoCodec?.label ??
-    t('capabilitiesDialog.mediaLabels.imagesOnly');
-  const containerTag =
-    capabilities?.selectedVideoCodec?.container.toUpperCase() ?? 'MP4';
   const encoderUnavailable =
     capabilities !== null && !capabilities.videoSupported;
 
@@ -323,36 +279,20 @@ export function ExportPanel({
                 {t('videoExport.exportingHeading')}
               </h1>
               <p className="mt-0.5 truncate text-xs text-muted">
-                {videoFile.name} · {targetDims.width}×{targetDims.height}
+                {videoFile.name}
                 {scanResult.durationSec > 0
                   ? ` · ${formatDuration(scanResult.durationSec)}`
                   : ''}
               </p>
-              <p className="mt-1 text-xs font-medium text-secondary">
-                {styleLabel} · {renderConfig.intensity}% ·{' '}
-                {exportOptions.muteAudio
-                  ? t('videoExport.summaryAudioMuted')
-                  : t('videoExport.summaryAudioPassthrough')}
-              </p>
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {fromAutoConvert && (
-              <span className="inline-flex items-center rounded-full border border-accent/40 bg-accent-soft/40 px-2.5 py-1 text-xs font-semibold text-accent">
-                {t('videoExport.autoConvertBadge')}
-              </span>
-            )}
-            {isStreamingToDisk && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-status-ok/40 bg-status-ok-bg px-2.5 py-1 text-xs font-semibold text-status-ok">
-                <HardDrive className="size-3.5" aria-hidden="true" />
-                <span>{t('videoExport.streamingBadge')}</span>
-              </span>
-            )}
-            <span className="inline-flex items-center rounded-full border border-border-strong bg-elevated px-2.5 py-1 text-xs font-semibold text-accent">
-              {containerTag}
+          {isStreamingToDisk && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-status-ok/40 bg-status-ok-bg px-2.5 py-1 text-xs font-semibold text-status-ok">
+              <HardDrive className="size-3.5" aria-hidden="true" />
+              <span>{t('videoExport.streamingBadge')}</span>
             </span>
-          </div>
+          )}
         </div>
 
         <div className="space-y-2">
@@ -376,54 +316,15 @@ export function ExportPanel({
             value={isIndeterminate ? undefined : (percent ?? 0)}
             aria-labelledby={progressLabelId}
           />
+
+          {progress?.etaSec !== undefined && (
+            <p className="text-end text-xs text-muted tabular-nums">
+              {t('videoScan.etaRemaining', {
+                time: formatDuration(progress.etaSec),
+              })}
+            </p>
+          )}
         </div>
-
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-xl border border-border-subtle bg-elevated p-3">
-            <dt className="text-[11px] font-medium text-muted">
-              {t('videoExport.framesLabel')}
-            </dt>
-            <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-              {progress?.processedFrames !== undefined
-                ? progress.totalFrames !== undefined
-                  ? `${progress.processedFrames} / ${progress.totalFrames}`
-                  : String(progress.processedFrames)
-                : '—'}
-            </dd>
-          </div>
-
-          <div className="rounded-xl border border-border-subtle bg-elevated p-3">
-            <dt className="text-[11px] font-medium text-muted">
-              {t('videoExport.speedLabel')}
-            </dt>
-            <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-              {progress?.fps !== undefined
-                ? t('videoExport.fpsValue', { fps: progress.fps })
-                : '—'}
-            </dd>
-          </div>
-
-          <div className="rounded-xl border border-border-subtle bg-elevated p-3">
-            <dt className="text-[11px] font-medium text-muted">
-              {t('videoExport.etaLabel')}
-            </dt>
-            <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-              {progress?.etaSec !== undefined
-                ? formatDuration(progress.etaSec)
-                : t('videoExport.etaCalculating')}
-            </dd>
-          </div>
-
-          <div className="rounded-xl border border-border-subtle bg-elevated p-3">
-            <dt className="text-[11px] font-medium text-muted">
-              {t('videoExport.formatAudioLabel')}
-            </dt>
-            <dd className="mt-1 text-sm font-semibold text-accent">
-              {containerTag} ·{' '}
-              {exportOptions.muteAudio ? 'Muted' : 'Audio'}
-            </dd>
-          </div>
-        </dl>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-4">
           <p className="text-xs text-muted">{t('videoExport.privacyHint')}</p>
@@ -442,32 +343,7 @@ export function ExportPanel({
 
   // 3. Done State
   if (exportResult) {
-    const realtimeRatio =
-      exportResult.exportMs > 0
-        ? (exportResult.durationSec / (exportResult.exportMs / 1000)).toFixed(2)
-        : '—';
-    const rendererLabel =
-      exportResult.renderer === 'webgl2' ? 'WebGL2' : 'Canvas 2D';
-    const resolutionText = exportResult.downscaled
-      ? t('videoExport.summaryResolutionDownscaled', {
-          width: exportResult.width,
-          height: exportResult.height,
-        })
-      : exportResult.adjustedOddDimensions
-        ? t('videoExport.summaryResolutionAdjusted', {
-            width: exportResult.width,
-            height: exportResult.height,
-          })
-        : t('videoExport.summaryResolutionOriginal', {
-            width: exportResult.width,
-            height: exportResult.height,
-          });
-    const audioText = getAudioModeLabel(
-      exportResult.audioMode,
-      exportResult.container,
-      exportResult.audioCodec,
-      t,
-    );
+    const audioText = getAudioModeLabel(exportResult.audioMode, t);
     const canDownload = Boolean(exportResult.blob || exportPreviewUrl);
 
     return (
@@ -611,25 +487,13 @@ export function ExportPanel({
           )}
         </div>
 
-        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-border-subtle bg-elevated p-3.5">
             <dt className="text-[11px] font-medium text-muted">
               {t('videoExport.summaryOutputSize')}
             </dt>
             <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-              {t('videoExport.summaryOutputSizeCompare', {
-                output: formatBytes(exportResult.sizeBytes),
-                source: formatBytes(videoFile.sizeBytes),
-              })}
-            </dd>
-          </div>
-
-          <div className="rounded-xl border border-border-subtle bg-elevated p-3.5">
-            <dt className="text-[11px] font-medium text-muted">
-              {t('videoExport.summaryCodec')}
-            </dt>
-            <dd className="mt-1 text-sm font-semibold text-primary">
-              {exportResult.container.toUpperCase()} · {exportResult.codec}
+              {formatBytes(exportResult.sizeBytes)}
             </dd>
           </div>
 
@@ -638,7 +502,7 @@ export function ExportPanel({
               {t('videoExport.summaryResolution')}
             </dt>
             <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-              {resolutionText}
+              {exportResult.width}×{exportResult.height}
             </dd>
           </div>
 
@@ -648,32 +512,6 @@ export function ExportPanel({
             </dt>
             <dd className="mt-1 text-sm font-semibold text-primary">
               {audioText}
-            </dd>
-          </div>
-
-          <div className="rounded-xl border border-border-subtle bg-elevated p-3.5">
-            <dt className="text-[11px] font-medium text-muted">
-              {t('videoExport.summaryRenderStats')}
-            </dt>
-            <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-              {t('videoExport.summaryRenderStatsValue', {
-                duration: formatSecCompact(exportResult.exportMs / 1000),
-                ratio: realtimeRatio,
-                renderer: rendererLabel,
-              })}
-            </dd>
-          </div>
-
-          <div className="rounded-xl border border-border-subtle bg-elevated p-3.5">
-            <dt className="text-[11px] font-medium text-muted">
-              {t('videoExport.summaryTracks')}
-            </dt>
-            <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-              {t('videoExport.summaryTracksValue', {
-                blurred: blurredCount,
-                total: scanResult.tracks.length,
-                overrides: overrideCount,
-              })}
             </dd>
           </div>
         </dl>
@@ -828,85 +666,6 @@ export function ExportPanel({
           </button>
         </div>
       )}
-
-      <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="rounded-xl border border-border-subtle bg-elevated p-3.5">
-          <dt className="text-[11px] font-medium text-muted">
-            {t('videoExport.summaryCodec')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold text-primary">
-            {codecLabel}
-          </dd>
-        </div>
-
-        <div className="rounded-xl border border-border-subtle bg-elevated p-3.5">
-          <dt className="text-[11px] font-medium text-muted">
-            {t('videoExport.summaryResolution')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-            {exportOptions.maxHeight === 720
-              ? t('videoExport.summaryResolution720p')
-              : targetDims.adjustedOddDimensions
-                ? t('videoExport.summaryResolutionAdjusted', {
-                    width: targetDims.width,
-                    height: targetDims.height,
-                  })
-                : t('videoExport.summaryResolutionOriginal', {
-                    width: targetDims.width,
-                    height: targetDims.height,
-                  })}
-          </dd>
-        </div>
-
-        <div className="rounded-xl border border-border-subtle bg-elevated p-3.5">
-          <dt className="text-[11px] font-medium text-muted">
-            {t('videoExport.summaryAudio')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold text-primary">
-            {exportOptions.muteAudio
-              ? t('videoExport.summaryAudioMuted')
-              : t('videoExport.summaryAudioPassthrough')}
-          </dd>
-        </div>
-
-        <div className="rounded-xl border border-border-subtle bg-elevated p-3.5">
-          <dt className="text-[11px] font-medium text-muted">
-            {t('videoExport.summaryStrictness')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold text-primary">
-            {renderConfig.strictness === 'strict'
-              ? t('config.strictnessStrict')
-              : t('config.strictnessBalanced')}
-          </dd>
-        </div>
-
-        <div className="rounded-xl border border-border-subtle bg-elevated p-3.5 sm:col-span-2">
-          <dt className="text-[11px] font-medium text-muted">
-            {t('videoExport.summaryStyle')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-            {t('videoExport.summaryStyleDetail', {
-              style: styleLabel,
-              intensity: renderConfig.intensity,
-              padding: renderConfig.maskPaddingPx,
-              temporal: renderConfig.temporalPaddingSec.toFixed(2),
-            })}
-          </dd>
-        </div>
-
-        <div className="rounded-xl border border-border-subtle bg-elevated p-3.5 sm:col-span-2">
-          <dt className="text-[11px] font-medium text-muted">
-            {t('videoExport.summaryTracks')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold text-primary tabular-nums">
-            {t('videoExport.summaryTracksValue', {
-              blurred: blurredCount,
-              total: scanResult.tracks.length,
-              overrides: overrideCount,
-            })}
-          </dd>
-        </div>
-      </dl>
 
       <div
         id={`${baseId}-footer`}

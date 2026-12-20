@@ -1,24 +1,13 @@
 import { useId, useRef, type ChangeEvent } from 'react';
-import { Film, ImageIcon, Info, Plus, Trash2 } from 'lucide-react';
+import { Film, ImageIcon, Plus, Trash2 } from 'lucide-react';
 import { formatBytes } from '../config/models';
 import { useI18n } from '../i18n';
-import {
-  needsEvenDimensionAdjustment,
-  shouldRecommend720pGuardrail,
-} from '../lib/capabilities';
 import { ACCEPT_IMAGE_STRING, formatDuration } from '../lib/media';
-import type {
-  BrowserCapabilities,
-  LoadedMediaFile,
-  MediaKind,
-} from '../types/pipeline';
+import type { LoadedMediaFile, MediaKind } from '../types/pipeline';
 
 interface MediaSummaryCardProps {
   mediaKind: MediaKind;
   files: LoadedMediaFile[];
-  capabilities: BrowserCapabilities | null;
-  downscale720p: boolean;
-  onToggleDownscale720p: (checked: boolean) => void;
   onAddImages: (files: File[]) => void;
   onRemoveFile: (id: string) => void;
 }
@@ -26,15 +15,11 @@ interface MediaSummaryCardProps {
 export function MediaSummaryCard({
   mediaKind,
   files,
-  capabilities,
-  downscale720p,
-  onToggleDownscale720p,
   onAddImages,
   onRemoveFile,
 }: MediaSummaryCardProps) {
   const { t } = useI18n();
   const addInputId = useId();
-  const guardrailId = useId();
   const addInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleAddInput = (e: ChangeEvent<HTMLInputElement>) => {
@@ -47,16 +32,6 @@ export function MediaSummaryCard({
 
   if (mediaKind === 'video' && files[0]) {
     const video = files[0];
-    const hasOddDims =
-      video.width !== null &&
-      video.height !== null &&
-      needsEvenDimensionAdjustment(video.width, video.height);
-    const show720pGuardrail = shouldRecommend720pGuardrail({
-      width: video.width,
-      height: video.height,
-      durationSec: video.durationSec,
-      isMobileOrLowRam: capabilities?.isMobileOrLowRam ?? false,
-    });
 
     return (
       <div className="space-y-3 rounded-2xl border border-border-strong bg-surface p-4">
@@ -95,44 +70,6 @@ export function MediaSummaryCard({
               : ''}
           </p>
         </div>
-
-        {hasOddDims && video.width && video.height && (
-          <div className="flex items-start gap-2 rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-xs text-secondary">
-            <Info
-              className="mt-0.5 size-4 shrink-0 text-accent"
-              aria-hidden="true"
-            />
-            <span>
-              {t('config.evenDimNotice', {
-                width: video.width,
-                height: video.height,
-              })}
-            </span>
-          </div>
-        )}
-
-        {show720pGuardrail && (
-          <label
-            htmlFor={guardrailId}
-            className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-status-warn/40 bg-status-warn-bg px-3 py-2.5 text-xs"
-          >
-            <input
-              id={guardrailId}
-              type="checkbox"
-              checked={downscale720p}
-              onChange={(e) => onToggleDownscale720p(e.target.checked)}
-              className="mt-0.5 size-4 shrink-0 rounded"
-            />
-            <span>
-              <span className="block font-semibold text-status-warn">
-                {t('config.mobile720pLabel')}
-              </span>
-              <span className="mt-0.5 block text-secondary">
-                {t('config.mobile720pHint')}
-              </span>
-            </span>
-          </label>
-        )}
       </div>
     );
   }

@@ -14,12 +14,35 @@ export function isModifiedClick(event: MouseEvent<HTMLAnchorElement>): boolean {
   );
 }
 
-export function navigateToPath(targetPath: string, replace = false): void {
+export interface NavigateOptions {
+  replace?: boolean;
+  scroll?: boolean;
+}
+
+function resolveNavigateOptions(
+  options?: boolean | NavigateOptions,
+): { replace: boolean; scroll: boolean } {
+  if (typeof options === 'boolean') {
+    return { replace: options, scroll: true };
+  }
+  return {
+    replace: options?.replace ?? false,
+    scroll: options?.scroll ?? true,
+  };
+}
+
+export function navigateToPath(
+  targetPath: string,
+  options?: boolean | NavigateOptions,
+): void {
   if (typeof window === 'undefined') return;
+  const { replace, scroll } = resolveNavigateOptions(options);
   const normalized = normalizePathname(targetPath);
   const current = normalizePathname(window.location.pathname);
   if (normalized === current && !replace) {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (scroll) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
     return;
   }
   if (replace) {
@@ -28,13 +51,15 @@ export function navigateToPath(targetPath: string, replace = false): void {
     window.history.pushState(null, '', normalized);
   }
   window.dispatchEvent(new Event(ROUTE_CHANGE_EVENT));
-  window.scrollTo({ top: 0, behavior: 'auto' });
+  if (scroll) {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
 }
 
 export function useAppRoute(initialPath?: string): {
   pathname: string;
   route: SeoRoute;
-  navigate: (targetPath: string, replace?: boolean) => void;
+  navigate: (targetPath: string, options?: boolean | NavigateOptions) => void;
 } {
   const [pathname, setPathname] = useState<string>(() => {
     if (initialPath) return normalizePathname(initialPath);
@@ -57,9 +82,12 @@ export function useAppRoute(initialPath?: string): {
     };
   }, []);
 
-  const navigate = useCallback((targetPath: string, replace = false) => {
-    navigateToPath(targetPath, replace);
-  }, []);
+  const navigate = useCallback(
+    (targetPath: string, options?: boolean | NavigateOptions) => {
+      navigateToPath(targetPath, options);
+    },
+    [],
+  );
 
   return {
     pathname,

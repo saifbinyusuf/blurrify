@@ -169,6 +169,20 @@ export default defineConfig({
               },
             },
           },
+          {
+            urlPattern: /\/sample-demo\.(mp4|jpg)$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'blurrify-sample-media-v3',
+              expiration: {
+                maxEntries: 4,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
         ],
       },
     }),
