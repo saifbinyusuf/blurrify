@@ -33,6 +33,5 @@ export const BRAND = {
   repoUrl: 'https://github.com/saifbinyusuf/blurrify',
   sameAs: [
     'https://github.com/saifbinyusuf/blurrify',
-    'https://huggingface.co/blurrify/blurrify-models',
   ] as readonly string[],
 } as const;

@@ -1,8 +1,26 @@
 # blurrify
 
+[![Live App](https://img.shields.io/badge/Live%20App-blurrify.pages.dev-0d9488?style=flat-square)](https://blurrify.pages.dev/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](./LICENSE)
+[![Zero Uploads](https://img.shields.io/badge/Privacy-Zero%20Uploads%20%C2%B7%20Offline%20PWA-10b981?style=flat-square)](https://blurrify.pages.dev/offline-private-video-blur)
+
+![blurrify Offline AI Video & Image Blur Studio](./public/og-image.png)
+
 **100% Local · Zero Uploads · Works Offline** · **Live App:** [https://blurrify.pages.dev/](https://blurrify.pages.dev/)
 
 `blurrify` is a free, zero-signup, zero-watermark, client-side AI video and image modesty/privacy blurring web app and installable Progressive Web App (PWA). Every byte of demuxing, decoding, ONNX inference, tracking, compositing, encoding, and muxing executes locally in your browser using **WebGPU / WASM**, **WebCodecs**, **Mediabunny**, and **WebGL2**—with **zero server compute** and **zero media leaving your device**.
+
+### Direct Offline Workflows & Documentation
+- **Blur Studio (All Presets):** [https://blurrify.pages.dev/](https://blurrify.pages.dev/)
+- **Blur Women in Video (Face + Full Body Silhouette):** [https://blurrify.pages.dev/blur-women-in-video](https://blurrify.pages.dev/blur-women-in-video)
+- **Blur Awrah & NSFW in Video (Hair, Arms, Legs, Face):** [https://blurrify.pages.dev/blur-awrah-nsfw-video](https://blurrify.pages.dev/blur-awrah-nsfw-video)
+- **Blur Faces in Video (~227 KB YuNet / SCRFD-10g):** [https://blurrify.pages.dev/blur-faces-in-video](https://blurrify.pages.dev/blur-faces-in-video)
+- **Blur Men in Video (Face + Full Body Silhouette):** [https://blurrify.pages.dev/blur-men-in-video](https://blurrify.pages.dev/blur-men-in-video)
+- **Batch Blur Photos + Local `.ZIP` Export:** [https://blurrify.pages.dev/blur-faces-in-photos](https://blurrify.pages.dev/blur-faces-in-photos)
+- **Compare vs Cloud Editors & Browser Extensions:** [https://blurrify.pages.dev/compare](https://blurrify.pages.dev/compare)
+- **5-Step Offline / Zero-Upload Verification:** [https://blurrify.pages.dev/offline-private-video-blur](https://blurrify.pages.dev/offline-private-video-blur)
+- **Two-Pass WebGPU / WebCodecs Architecture:** [https://blurrify.pages.dev/how-it-works](https://blurrify.pages.dev/how-it-works)
+- **Privacy & Model Licenses:** [https://blurrify.pages.dev/privacy-and-licenses](https://blurrify.pages.dev/privacy-and-licenses) · **LLM Reference:** [`llms.txt`](https://blurrify.pages.dev/llms.txt)
 
 ---
 
